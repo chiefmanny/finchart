@@ -50,8 +50,8 @@ book reacted.
 
 - [In the terminal](#in-the-terminal) · [Quick start](#quick-start) ·
   [How it works](#how-it-works) · [Performance](#performance) ·
-  [Limitations](#limitations-and-status) · [Layout](#repository-layout) ·
-  [License](#license)
+  [Limitations](#limitations-and-status) · [Roadmap](#roadmap) ·
+  [Layout](#repository-layout) · [License](#license)
 
 ## In the terminal
 
@@ -342,9 +342,38 @@ The API is unstable.
   arrival timing. Replays are deterministic.
 - **Placeholder candles in scripted scenarios.** See
   [Scriptable output](#scriptable-output).
-- **Not yet built:** indicators, footprint charts, drawing tools, exchange
-  connectors, persistence. These are out of scope until there is a milestone for
-  them.
+- **Not yet built:** footprint charts and exchange feeds are on the
+  [Roadmap](#roadmap); indicators, drawing tools and persistence are not planned.
+
+## Roadmap
+
+Planned work, roughly in order. None of it is built yet, and none of it has a
+date.
+
+**Next**
+
+- **Footprint chart.** Buy and sell volume at each price inside each candle, the
+  classic order-flow view, built from the trades finchart already ingests. It
+  needs per-candle volume-at-price storage and a new render style.
+- **Labelled moments in replay.** Marks such as `--mark 1:11="10,000-share buy"`,
+  or a marks file kept next to a recording, drawn with the annotation layer the
+  renderer already has, so a session explains itself as it plays.
+- **Prebuilt binaries.** Tagged releases with `finchart` builds for macOS and
+  Linux, so trying it does not need a Rust toolchain.
+
+**After that**
+
+- **Braille rendering.** Braille characters hold a 2×4 grid of dots, giving price
+  lines four times the vertical resolution of one row per character.
+- **Repainting only changed cells.** Send just the cells that differ from the
+  last frame instead of the whole screen, with bytes per frame as a new
+  benchmark, for lighter sessions over SSH.
+
+**Exploring**
+
+- A graphical (Canvas or WebGPU) backend driven by the same core, and live
+  exchange WebSocket feeds as further `MarketEvent` sources. Both need their own
+  design first.
 
 ## Repository layout
 
