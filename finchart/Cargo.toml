@@ -5,6 +5,11 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../README.md"
+keywords = ["trading", "charting", "terminal", "tui", "order-flow"]
+categories = ["command-line-utilities", "visualization"]
 
 [[bin]]
 name = "finchart"

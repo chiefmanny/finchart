@@ -14,6 +14,8 @@ edition = "2021"
 version = "0.1.0"
 license = "MIT OR Apache-2.0"
 rust-version = "1.96"
+repository = "https://github.com/chiefmanny/finchart"
+homepage = "https://chiefmanny.github.io/finchart/"
 
 [workspace.dependencies]
 market-core = { path = "crates/market-core" }
@@ -25,3 +27,8 @@ backend-terminal = { path = "crates/backend-terminal" }
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"

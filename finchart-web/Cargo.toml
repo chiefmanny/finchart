@@ -4,11 +4,17 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+publish = false
 
 [lib]
 # cdylib for the wasm target (wasm-pack); rlib so the logic is unit-testable on
 # the host with plain `cargo test`.
 crate-type = ["cdylib", "rlib"]
+
+# Built into the browser demo by web/build.sh, not shipped in releases.
+[package.metadata.dist]
+dist = false
 
 [dependencies]
 market-core.workspace = true

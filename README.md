@@ -221,14 +221,30 @@ speed. If the file is truncated or replaced, the player reloads it.
 
 ## Quick start
 
-Requires Rust **1.96** or newer (`rustup update stable`). No system packages are
-needed; the gRPC adapter's `protoc` is vendored.
+**Install a prebuilt binary** (macOS and Linux, Intel or ARM):
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/chiefmanny/finchart/releases/latest/download/finchart-installer.sh | sh
+finchart live                     # q to quit
+finchart help                     # every command
+```
+
+The installer puts `finchart` in `~/.cargo/bin`. The archives and their checksums
+are also on the [Releases](https://github.com/chiefmanny/finchart/releases) page.
+The recorded sessions used in [Replaying recorded sessions](#replaying-recorded-sessions--finchart-replay)
+live in the repository; to replay one without cloning it:
+
+```bash
+curl -LO https://raw.githubusercontent.com/chiefmanny/finchart/main/web/scenarios/large_buy_sweep.txt
+finchart replay large_buy_sweep.txt --start 0:56 --speed 4
+```
+
+**Or build from source.** This needs Rust **1.96** or newer (`rustup update
+stable`). No system packages are needed; the gRPC adapter's `protoc` is vendored.
 
 ```bash
 git clone https://github.com/chiefmanny/finchart && cd finchart
 cargo install --path finchart     # builds `finchart` into ~/.cargo/bin
-finchart live                     # q to quit
-finchart help                     # every command
 cargo test                        # the whole workspace
 ```
 
@@ -341,8 +357,9 @@ See [`web/README.md`](web/README.md) for details.
 
 ## Limitations and status
 
-This is a personal engineering project at version 0.1, not a published crate.
-The API is unstable.
+This is a personal engineering project at version 0.1. The `finchart` binary is
+released (see [`CHANGELOG.md`](CHANGELOG.md)); the library crates are not yet
+published to crates.io, and their API is unstable.
 
 - **Text rendering only.** There is no Canvas or WebGPU backend.
 - **Arrival-time bucketing.** The engine's fill messages carry no timestamp, so
@@ -366,8 +383,6 @@ date.
 - **Labelled moments in replay.** Marks such as `--mark 1:11="10,000-share buy"`,
   or a marks file kept next to a recording, drawn with the annotation layer the
   renderer already has, so a session explains itself as it plays.
-- **Prebuilt binaries.** Tagged releases with `finchart` builds for macOS and
-  Linux, so trying it does not need a Rust toolchain.
 
 **After that**
 

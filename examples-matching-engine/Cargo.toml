@@ -4,6 +4,12 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+# A development adapter for one external engine: not shipped in releases.
+[package.metadata.dist]
+dist = false
 
 [dependencies]
 market-core.workspace = true

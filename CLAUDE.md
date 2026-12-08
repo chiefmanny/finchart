@@ -59,6 +59,9 @@ python3 -m http.server --directory web  # serve the browser demo at http://local
 finchart bench                          # demo chart + 10k/100k/1M benchmark table
 finchart snapshot chart artifacts/tui   # export deterministic render snapshots
 cargo clippy --workspace --all-targets  # lint (keep clean)
+# release: bump workspace version + CHANGELOG.md, commit, then `git tag vX.Y.Z && git push origin vX.Y.Z`
+#   -> .github/workflows/release.yml (cargo-dist; config in dist-workspace.toml; `dist plan` to preview,
+#   `dist generate` after changing it). Ships only `finchart` (macOS/Linux, shell installer).
 cargo fmt                   # format (keep clean; CI-style check: cargo fmt --check)
 ```
 
