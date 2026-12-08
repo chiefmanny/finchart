@@ -1,0 +1,64 @@
+name: Pages
+
+# Builds the WebAssembly demo (web/) and publishes it to GitHub Pages, so the
+# browser showcase is one click from the README.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "finchart-web/**"
+      - "crates/**"
+      - "Cargo.lock"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer push supersedes a queued one.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.96"
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - run: ./web/build.sh
+      # Publish only what the page loads: no build scripts or READMEs.
+      - name: Stage site
+        run: |
+          mkdir -p _site/pkg
+          cp web/index.html web/main.js _site/
+          cp -r web/scenarios _site/
+          cp web/pkg/finchart_web.js web/pkg/finchart_web_bg.wasm _site/pkg/
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

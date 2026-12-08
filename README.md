@@ -7,6 +7,10 @@ A terminal-first financial charting engine in Rust. Live candles, order flow,
 Level 2 depth and a liquidity heatmap, rendered as plain text that runs in any
 terminal and over SSH.
 
+**[Try it in your browser →](https://chiefmanny.github.io/finchart/)** The same
+engine compiled to WebAssembly, replaying recorded market sessions. Nothing to
+install.
+
 <p align="center">
   <img src="docs/media/live.gif" width="100%"
        alt="finchart's live terminal viewer: OHLC bars trending upward with the rightmost bar growing tick by tick, a volume panel, a delta panel of green and red bars around a baseline, and a six-level bid/ask depth ladder updating on the right. The status line shows the forming candle's OHLC, its delta and the session's cumulative delta.">
@@ -322,7 +326,11 @@ well under one 60 Hz refresh (16.7 ms).
 The same renderer compiles to WebAssembly (`finchart-web`). A static page in
 `web/` replays the recorded sessions in an [xterm.js](https://xtermjs.org/)
 terminal, with play/pause, pan and zoom. It is the terminal output shown in a
-browser, not a separate graphics backend.
+browser, not a separate graphics backend. A build of it is live at
+**[chiefmanny.github.io/finchart](https://chiefmanny.github.io/finchart/)**,
+redeployed on every push to `main` that touches it.
+
+To run it locally:
 
 ```bash
 rustup target add wasm32-unknown-unknown && cargo install wasm-pack
