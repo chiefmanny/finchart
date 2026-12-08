@@ -397,10 +397,11 @@ web/                       browser player + recorded sessions in web/scenarios/
 docs/                      design notes per milestone; docs/media/ holds the demo tapes
 ```
 
-Design notes for each milestone are in [`docs/`](docs/), starting with
-[`docs/mvp.md`](docs/mvp.md). [`docs/verification.md`](docs/verification.md)
-describes the snapshot workflow, and [`docs/research.md`](docs/research.md) surveys
-existing charting engines.
+[`ARCHITECTURE.md`](ARCHITECTURE.md) explains what each crate owns, the rules the
+code keeps and where each kind of change goes; it also indexes the design notes
+written for each milestone in [`docs/`](docs/).
+[`docs/verification.md`](docs/verification.md) describes the snapshot workflow,
+and [`docs/research.md`](docs/research.md) surveys existing charting engines.
 
 ### Re-recording the demos
 
@@ -412,6 +413,12 @@ docs/media/render.sh        # all five, or one of: live tui sweep crisis crossha
 Each `docs/media/<name>.tape` is the script for one recording. `render.sh` builds
 the binaries, runs the tape, and re-encodes the output to a 10 fps, 64-color GIF
 plus a static PNG still (`docs/media/*.png`) for places that can't play GIFs.
+
+## Contributing
+
+Issues and pull requests are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers
+setup, the checks CI runs, golden files and the dependency rules; for anything
+larger than a fix, please open an issue first.
 
 ## License
 
