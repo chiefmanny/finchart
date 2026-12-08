@@ -4,7 +4,15 @@
 // The WASM module (WasmChart) does all the charting; this file only owns the
 // transport (fetch a scenario file) and the animation/interaction loop.
 
-import init, { WasmChart } from './pkg/finchart_web.js';
+// Every asset carries this page's version. The Pages build loads this file as
+// `main.js?v=<commit>`, and GitHub Pages lets browsers keep each file for 10
+// minutes, so without it a returning visitor could mix files from two deploys
+// (new script, old wasm) and get a broken page. Locally the query is empty.
+const VERSION = new URL(import.meta.url).search;
+const asset = (path) => new URL(path + VERSION, import.meta.url).href;
+
+const wasm = await import(asset('./pkg/finchart_web.js'));
+const { WasmChart } = wasm;
 
 // Each scenario is a recorded MarketEvent file plus the ChartState params it was
 // recorded with (interval/tick must match for candles to bucket correctly), and
@@ -111,7 +119,7 @@ async function loadScenario(sc) {
   if (els.desc) els.desc.textContent = sc.desc || '';
   let text;
   try {
-    const res = await fetch(sc.file);
+    const res = await fetch(asset(sc.file));
     if (!res.ok) throw new Error(`${res.status}`);
     text = await res.text();
   } catch (e) {
@@ -196,12 +204,12 @@ window.addEventListener('resize', () => { fit.fit(); if (chart) paint(); });
 
 // --- boot -------------------------------------------------------------------
 (async function boot() {
-  await init();
+  await wasm.default({ module_or_path: asset('./pkg/finchart_web_bg.wasm') });
   // Keep only scenarios whose recording is actually present (HEAD 200), so
   // listed-but-not-yet-captured clients don't show up as dead options.
   const present = await Promise.all(
     SCENARIOS.map((sc) =>
-      fetch(sc.file, { method: 'HEAD' }).then((r) => r.ok).catch(() => false))
+      fetch(asset(sc.file), { method: 'HEAD' }).then((r) => r.ok).catch(() => false))
   );
   available = SCENARIOS.filter((_, i) => present[i]);
   if (available.length === 0) available = [SCENARIOS[0]]; // show the load error

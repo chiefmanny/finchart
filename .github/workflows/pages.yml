@@ -41,13 +41,17 @@ jobs:
         with:
           tool: wasm-pack
       - run: ./web/build.sh
-      # Publish only what the page loads: no build scripts or READMEs.
+      # Publish only what the page loads: no build scripts or READMEs. Then
+      # version the script URL with the commit; main.js passes the same query on
+      # to the wasm and the recordings, so a page never mixes two deploys' files.
       - name: Stage site
         run: |
           mkdir -p _site/pkg
           cp web/index.html web/main.js _site/
           cp -r web/scenarios _site/
           cp web/pkg/finchart_web.js web/pkg/finchart_web_bg.wasm _site/pkg/
+          sed -i "s|src=\"./main.js\"|src=\"./main.js?v=${GITHUB_SHA::12}\"|" _site/index.html
+          grep -q "main.js?v=${GITHUB_SHA::12}" _site/index.html
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
