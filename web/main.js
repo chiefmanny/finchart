@@ -7,27 +7,36 @@
 import init, { WasmChart } from './pkg/finchart_web.js';
 
 // Each scenario is a recorded MarketEvent file plus the ChartState params it was
-// recorded with (interval/tick must match for candles to bucket correctly).
+// recorded with (interval/tick must match for candles to bucket correctly), and
+// the playback speed it opens at (recorded seconds per second).
 //
 // To add a matching-engine session, record it (see web/record-client.sh) and add
 // an entry here. Entries whose file is missing are skipped automatically.
 const SCENARIOS = [
+  // The page opens on the first one: the most telling of the recordings.
+  { id: 'large-buy-sweep', label: 'Large buy sweep (engine)', file: 'scenarios/large_buy_sweep.txt',
+    desc: 'A 10,000-share buy sweeps a deep book ~70 s in',
+    interval: 1, tick: 0.01, heatmap: 160, tradeCap: 64, window: 60, speed: 4 },
   { id: 'baseline', label: 'Baseline (synthetic)', file: 'scenarios/baseline.txt',
     desc: 'Synthetic feed — deterministic reference market',
-    interval: 60, tick: 0.05, heatmap: 160, tradeCap: 64, window: 60 },
+    interval: 60, tick: 0.05, heatmap: 160, tradeCap: 64, window: 60, speed: 32 },
   // Engine-matched three-minute sessions. interval:1 so a seconds-scale capture
   // renders as a candle sequence (LOD handles density).
   { id: 'normal-market', label: 'Normal market (engine)', file: 'scenarios/normal_market.txt',
     desc: 'An ordinary two-sided session',
-    interval: 1, tick: 0.01, heatmap: 160, tradeCap: 64, window: 60 },
-  { id: 'large-buy-sweep', label: 'Large buy sweep (engine)', file: 'scenarios/large_buy_sweep.txt',
-    desc: 'A 10,000-share buy sweeps a deep book ~70 s in',
-    interval: 1, tick: 0.01, heatmap: 160, tradeCap: 64, window: 60 },
+    interval: 1, tick: 0.01, heatmap: 160, tradeCap: 64, window: 60, speed: 4 },
   { id: 'liquidity-crisis', label: 'Liquidity crisis (engine)', file: 'scenarios/liquidity_crisis.txt',
     desc: 'Liquidity withdraws, then buying runs through the gap',
-    interval: 1, tick: 0.01, heatmap: 160, tradeCap: 64, window: 60 },
+    interval: 1, tick: 0.01, heatmap: 160, tradeCap: 64, window: 60, speed: 4 },
 ];
 
+// The speeds the slider steps through: the same as `finchart replay`'s.
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64];
+// How long the last frame stays up before the recording loops.
+const LOOP_HOLD_MS = 3000;
+// The most recorded time one animation frame may cover, so a tab that was in the
+// background resumes where it was instead of jumping ahead.
+const MAX_FRAME_SECS = 0.25;
 const PAN_STEP = 4;
 const ZOOM_IN = 0.8;
 const ZOOM_OUT = 1.25;
@@ -37,6 +46,8 @@ const els = {
   scenario: document.getElementById('scenario'),
   playpause: document.getElementById('playpause'),
   speed: document.getElementById('speed'),
+  speedLabel: document.getElementById('speedLabel'),
+  progress: document.getElementById('progress'),
   zoomin: document.getElementById('zoomin'),
   zoomout: document.getElementById('zoomout'),
   panl: document.getElementById('panl'),
@@ -64,12 +75,11 @@ term.open(els.term);
 requestAnimationFrame(() => fit.fit());
 
 // --- player state -----------------------------------------------------------
-let chart = null;      // WasmChart
-let lines = [];        // event lines of the current scenario
-let cursor = 0;        // next line to apply
+let chart = null;      // WasmChart, holding the loaded recording and its clock
 let playing = true;
+let lastFrame = null;  // timestamp of the previous animation frame
+let endedAt = null;    // when playback reached the end, for the loop hold
 let following = true;
-let current = SCENARIOS[0];
 let available = SCENARIOS;   // narrowed to scenarios with a present file at boot
 
 function newChart(sc) {
@@ -77,15 +87,27 @@ function newChart(sc) {
   return new WasmChart(BigInt(sc.interval), sc.tick, sc.heatmap, sc.tradeCap, sc.window, sc.id.toUpperCase());
 }
 
+function clock(secs) {
+  const s = Math.floor(secs);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 function paint() {
   const { cols, rows } = term;
   const frame = chart.render(cols, rows);
   // Home + clear-below, then the fresh frame (full repaint each tick).
   term.write('\x1b[H\x1b[2J' + frame);
+  els.progress.textContent = `${clock(chart.position())} / ${clock(chart.duration())}`;
+}
+
+function setSpeed(index) {
+  const i = Math.max(0, Math.min(SPEEDS.length - 1, index));
+  els.speed.value = String(i);
+  els.speedLabel.textContent = `${SPEEDS[i]}×`;
+  if (chart) chart.set_speed(SPEEDS[i]);
 }
 
 async function loadScenario(sc) {
-  current = sc;
   if (els.desc) els.desc.textContent = sc.desc || '';
   let text;
   try {
@@ -93,34 +115,40 @@ async function loadScenario(sc) {
     if (!res.ok) throw new Error(`${res.status}`);
     text = await res.text();
   } catch (e) {
-    lines = [];
     chart = newChart(sc);
     term.write(`\x1b[H\x1b[2J\r\n  could not load ${sc.file} (${e.message}).\r\n` +
       `  record it from the engine, e.g.:\r\n\r\n` +
       `    ./web/record-client.sh ${sc.id} <symbol>\r\n`);
     return;
   }
-  lines = text.split('\n').filter((l) => l.length > 0);
-  cursor = 0;
   chart = newChart(sc);
+  chart.load(text);
+  setSpeed(SPEEDS.indexOf(sc.speed ?? 4));
+  endedAt = null;
   setFollow(true);
   paint();
 }
 
 // --- animation loop ---------------------------------------------------------
-function tick() {
+// Playback runs on the recording's own clock: each frame advances it by the real
+// time since the last frame × speed, so the pace is the same on a 60 Hz or a
+// 120 Hz display and does not depend on how many events a second holds.
+function tick(now) {
+  const dt = lastFrame === null ? 0 : Math.min((now - lastFrame) / 1000, MAX_FRAME_SECS);
+  lastFrame = now;
   if (chart && playing) {
-    const batch = parseInt(els.speed.value, 10) || 6;
-    for (let i = 0; i < batch && cursor < lines.length; i++) {
-      chart.apply_line(lines[cursor++]);
+    if (!chart.finished()) {
+      chart.advance(dt);
+      paint();
+    } else if (endedAt === null) {
+      endedAt = now;
+    } else if (now - endedAt >= LOOP_HOLD_MS) {
+      // Loop the demo: replay the recording from the top.
+      endedAt = null;
+      chart.restart();
+      setFollow(true);
+      paint();
     }
-    if (cursor >= lines.length) {
-      // Loop the demo: rebuild and replay from the top.
-      cursor = 0;
-      chart = newChart(current);
-      setFollow(following);
-    }
-    paint();
   }
   requestAnimationFrame(tick);
 }
@@ -139,6 +167,7 @@ function pan(delta) { if (!chart) return; chart.pan(delta); setFollow(false); pa
 function zoom(factor) { if (!chart) return; chart.zoom(factor); setFollow(false); paint(); }
 
 els.playpause.onclick = () => setPlaying(!playing);
+els.speed.oninput = () => setSpeed(parseInt(els.speed.value, 10));
 els.zoomin.onclick = () => zoom(ZOOM_IN);
 els.zoomout.onclick = () => zoom(ZOOM_OUT);
 els.panl.onclick = () => pan(-PAN_STEP);

@@ -39,6 +39,12 @@ python3 -m http.server --directory .         # serve (WASM won't load from file:
 Controls: scenario switcher, play/pause, speed. Pan `← →`, zoom `+ −` / mouse
 wheel, `f` to follow the live edge.
 
+Playback runs on the recording's own timestamps, like `finchart replay`: speed is
+recorded seconds per second (0.25× to 64×), so the pace is the same on any display.
+Each scenario opens at a speed that suits it (32× for the one-minute synthetic
+candles, 4× for the one-second engine sessions). At the end the last frame stays up
+for three seconds before the recording loops.
+
 ## Scenarios
 
 | File | Source | What to watch |

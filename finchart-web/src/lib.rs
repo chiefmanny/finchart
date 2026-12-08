@@ -14,13 +14,16 @@ use wasm_bindgen::prelude::*;
 use backend_terminal::{
     render_chart, Annotation, ChartOptions, ColorMode, DepthPanel, HeatmapView, Style,
 };
-use market_core::{parse_event, BookSide, CandleSeries, ChartState, MarketEvent};
+use market_core::{parse_event, parse_events, BookSide, CandleSeries, ChartState, MarketEvent};
 use render_core::{cull, Viewport};
 
 /// Level 2 levels shown per side in the depth panel.
 const DEPTH_LEVELS: usize = 6;
 /// Fallback follow-window (candles) when the caller passes 0.
 const DEFAULT_WINDOW: usize = 120;
+/// Playback speed range, the same as `finchart replay`'s.
+const MIN_SPEED: f64 = 0.25;
+const MAX_SPEED: f64 = 64.0;
 
 /// An interactive chart driven by streamed `MarketEvent` text lines.
 ///
@@ -45,6 +48,12 @@ pub struct WasmChart {
     tick_size: f64,
     heatmap_capacity: Option<usize>,
     trade_cap: usize,
+    /// A loaded recording and the playback clock over it: `position` is seconds
+    /// since its first event, and `applied` counts the events folded so far.
+    events: Vec<MarketEvent>,
+    applied: usize,
+    position: f64,
+    speed: f64,
 }
 
 #[wasm_bindgen]
@@ -81,17 +90,75 @@ impl WasmChart {
             tick_size,
             heatmap_capacity,
             trade_cap,
+            events: Vec::new(),
+            applied: 0,
+            position: 0.0,
+            speed: 1.0,
         }
+    }
+
+    /// Load a whole recording (event lines; `#` lines are skipped) for timed
+    /// playback, replacing any state. The clock starts at the first event.
+    ///
+    /// Playback runs on the recording's own timestamps, like `finchart replay`:
+    /// `advance` moves the clock by wall time × speed, so the pace does not depend
+    /// on how often the page calls it or on how dense the events are.
+    pub fn load(&mut self, text: &str) {
+        self.events = parse_events(text);
+        self.restart();
+    }
+
+    /// Rewind the loaded recording to its start, rebuilding the chart.
+    pub fn restart(&mut self) {
+        self.reset();
+        self.applied = 0;
+        self.position = 0.0;
+        self.fold_to_position();
+    }
+
+    /// Move the clock forward by `wall_secs` × speed, folding every event up to
+    /// it. The clock stops at the end of the recording.
+    pub fn advance(&mut self, wall_secs: f64) {
+        if wall_secs > 0.0 {
+            self.position = (self.position + wall_secs * self.speed).min(self.duration());
+        }
+        self.fold_to_position();
+    }
+
+    /// Set the playback speed (recorded seconds per wall second), clamped to
+    /// 0.25–64×.
+    pub fn set_speed(&mut self, speed: f64) {
+        self.speed = speed.clamp(MIN_SPEED, MAX_SPEED);
+    }
+
+    /// The playback speed.
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    /// Seconds since the recording's first event.
+    pub fn position(&self) -> f64 {
+        self.position
+    }
+
+    /// Seconds from the recording's first event to its last.
+    pub fn duration(&self) -> f64 {
+        match (self.events.first(), self.events.last()) {
+            (Some(first), Some(last)) => (last.ts() - first.ts()) as f64,
+            _ => 0.0,
+        }
+    }
+
+    /// Whether every event of the loaded recording has been played.
+    pub fn finished(&self) -> bool {
+        self.applied >= self.events.len()
     }
 
     /// Fold one serialized event line (e.g. `T 60 100.0 2 B`) into the chart.
     /// Unparseable lines are ignored.
     pub fn apply_line(&mut self, line: &str) {
         if let Some(ev) = parse_event(line) {
-            if matches!(ev, MarketEvent::Trade(_)) {
-                self.trades += 1;
-            }
-            self.state.apply(&ev);
+            self.apply(&ev);
         }
     }
 
@@ -190,6 +257,32 @@ impl WasmChart {
 }
 
 impl WasmChart {
+    fn apply(&mut self, ev: &MarketEvent) {
+        if matches!(ev, MarketEvent::Trade(_)) {
+            self.trades += 1;
+        }
+        self.state.apply(ev);
+    }
+
+    /// Fold every not-yet-applied event at or before the clock.
+    fn fold_to_position(&mut self) {
+        let Some(start) = self.events.first().map(MarketEvent::ts) else {
+            return;
+        };
+        while let Some(ev) = self.events.get(self.applied) {
+            if (ev.ts() - start) as f64 > self.position {
+                break;
+            }
+            // Field-by-field rather than `self.apply`, so the event is borrowed
+            // from `self.events` instead of cloned (snapshots carry whole books).
+            if matches!(ev, MarketEvent::Trade(_)) {
+                self.trades += 1;
+            }
+            self.state.apply(ev);
+            self.applied += 1;
+        }
+    }
+
     /// The viewport to render with: the live tail when following, else the manual
     /// viewport clamped to the current series length.
     fn effective_viewport(&self, len: usize) -> Viewport {
@@ -433,5 +526,114 @@ mod tests {
         }
         let out = c.render(120, 30);
         assert!(out.contains('\u{1b}'), "ansi frame should carry escapes");
+    }
+
+    // --- playback clock ------------------------------------------------------
+
+    /// A recording: a header, then one trade per minute starting at ts 1000.
+    fn recording(minutes: i64) -> String {
+        let mut text = String::from("# finchart interval=60 tick=0.05\n");
+        for i in 0..minutes {
+            text.push_str(&format!("T {} 100.{} 1 B\n", 1000 + i * 60, i % 10));
+        }
+        text
+    }
+
+    #[test]
+    fn a_loaded_recording_starts_at_its_first_event() {
+        let mut c = chart();
+        c.load(&recording(5));
+        assert_eq!(c.position(), 0.0);
+        assert_eq!(c.duration(), 240.0);
+        // The first event is at the clock, so it is already folded.
+        assert_eq!(c.series_len(), 1);
+        assert!(!c.finished());
+    }
+
+    #[test]
+    fn advance_moves_by_recorded_time_not_by_event_count() {
+        let mut c = chart();
+        c.load(&recording(5));
+        c.set_speed(1.0);
+        c.advance(59.0);
+        assert_eq!(c.series_len(), 1, "the next trade is 60 s in");
+        c.advance(1.0);
+        assert_eq!(c.series_len(), 2);
+        assert_eq!(c.position(), 60.0);
+    }
+
+    #[test]
+    fn speed_multiplies_wall_time() {
+        let mut c = chart();
+        c.load(&recording(5));
+        c.set_speed(4.0);
+        c.advance(30.0); // 120 s of recording
+        assert_eq!(c.position(), 120.0);
+        assert_eq!(c.series_len(), 3);
+    }
+
+    #[test]
+    fn playback_does_not_depend_on_frame_size() {
+        // 120 frames of 1/120 s and 60 frames of 1/60 s cover the same recording.
+        let (mut fast, mut slow) = (chart(), chart());
+        for c in [&mut fast, &mut slow] {
+            c.load(&recording(20));
+            c.set_speed(64.0);
+        }
+        for _ in 0..120 {
+            fast.advance(1.0 / 120.0);
+        }
+        for _ in 0..60 {
+            slow.advance(1.0 / 60.0);
+        }
+        assert!((fast.position() - slow.position()).abs() < 1e-9);
+        assert_eq!(fast.series_len(), slow.series_len());
+        assert_eq!(fast.trade_count(), slow.trade_count());
+    }
+
+    #[test]
+    fn the_clock_stops_at_the_end() {
+        let mut c = chart();
+        c.load(&recording(5));
+        c.set_speed(64.0);
+        c.advance(1000.0);
+        assert!(c.finished());
+        assert_eq!(c.position(), c.duration());
+        assert_eq!(c.series_len(), 5);
+        assert_eq!(c.trade_count(), 5);
+    }
+
+    #[test]
+    fn restart_replays_from_the_top_and_keeps_the_recording() {
+        let mut c = chart();
+        c.load(&recording(5));
+        c.set_speed(64.0);
+        c.advance(1000.0);
+        c.restart();
+        assert_eq!(c.position(), 0.0);
+        assert_eq!(c.series_len(), 1);
+        assert_eq!(c.trade_count(), 1);
+        assert!(!c.finished());
+        c.advance(1000.0);
+        assert_eq!(c.series_len(), 5);
+    }
+
+    #[test]
+    fn speed_is_clamped_to_the_players_range() {
+        let mut c = chart();
+        c.set_speed(1000.0);
+        assert_eq!(c.speed(), 64.0);
+        c.set_speed(0.0);
+        assert_eq!(c.speed(), 0.25);
+    }
+
+    #[test]
+    fn an_empty_recording_is_finished_and_renders() {
+        let mut c = chart();
+        c.load("# only a header\n");
+        assert!(c.finished());
+        assert_eq!(c.duration(), 0.0);
+        c.advance(1.0);
+        assert_eq!(c.render_with(80, 20, ColorMode::Plain).lines().count(), 20);
     }
 }

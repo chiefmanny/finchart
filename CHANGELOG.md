@@ -6,6 +6,24 @@ may change the library API and command-line flags.
 
 ## [Unreleased]
 
+### Changed
+
+- The browser demo opens on the large-buy-sweep recording (three minutes of a
+  matching engine absorbing a 10,000-share buy) instead of the short synthetic
+  baseline, which is still in the scenario list.
+
+### Fixed
+
+- The browser demo played a recording in about a second and then wiped the chart
+  and started again. It moved a fixed number of events per animation frame, so
+  its pace depended on the display's refresh rate (twice as fast at 120 Hz) and
+  on how dense the events were. It now plays on the recording's own clock, like
+  `finchart replay`: speed is recorded seconds per second (0.25× to 64×), each
+  scenario opens at a speed that suits it, the page shows the position in the
+  recording, and the last frame stays up for three seconds before it loops.
+  `WasmChart` gains `load`, `advance`, `restart`, `set_speed`, `position`,
+  `duration` and `finished`.
+
 ## [0.1.0] - 2026-12-08
 
 The first release: prebuilt `finchart` binaries for macOS and Linux.

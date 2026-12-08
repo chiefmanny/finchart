@@ -237,8 +237,11 @@ gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
   duplicated locally so the crate depends only on the three cores + `wasm-bindgen`
   (never on `examples-matching-engine`); trade markers are off in V1. The `web/`
   static front-end loads the `wasm-pack --target web` bundle + xterm.js (which
-  interprets the ANSI natively), fetches a recorded `web/scenarios/*.txt`, and runs a
-  batched player loop with pan/zoom/follow. **Recorded replay only — no backend, no
+  interprets the ANSI natively), fetches a recorded `web/scenarios/*.txt`, and plays it
+  on the recording's own clock: `WasmChart::load` + `advance(wall_secs)` move a
+  position by wall time × speed (0.25–64×, as `finchart replay`) and fold events up
+  to it, so the pace is independent of frame rate and event density; the page holds
+  the last frame, then `restart`s. Pan/zoom/follow as before. **Recorded replay only — no backend, no
   live feed, no Canvas/WebGPU** (the terminal backend shown in a browser emulator).
   Cores stay pure and WASM-safe; nothing existing changed. The logic is host-testable
   via the crate's `rlib` (`cargo test -p finchart-web`). `WasmChart` also offers
