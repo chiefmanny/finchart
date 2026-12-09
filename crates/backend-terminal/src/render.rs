@@ -589,7 +589,8 @@ impl Geometry {
         // Reserve a fixed right strip for the optional depth panel; the chart (gutter
         // + plot + bottom panels + time axis) uses the remaining width.
         let depth_cols = match &opts.depth {
-            Some(depth) if w >= 60 => depth_panel_cols(depth, opts.price_decimals),
+            // Never more than half the frame, however long the prices print.
+            Some(depth) if w >= 60 => depth_panel_cols(depth, opts.price_decimals).min(w / 2),
             _ => 0,
         };
         let chart_width = w - depth_cols;
@@ -1453,6 +1454,23 @@ mod tests {
             status.contains(&format!("O {:.5}", s.get(3).unwrap().open)),
             "{status}"
         );
+    }
+
+    #[test]
+    fn absurd_precision_with_a_ladder_never_panics() {
+        let s = fx_series();
+        let view = cull(&s, &Viewport::full(s.len()));
+        let depth = DepthPanel {
+            bids: vec![(1.0834, 5.0)],
+            asks: vec![(1.0835, 7.0)],
+            spread: Some(0.0001),
+        };
+        for w in [60, 80, 120] {
+            let o = ChartOptions::new(w, 20)
+                .with_price_decimals(70)
+                .with_depth(Some(depth.clone()));
+            assert_frame_size(&render_chart(&view, &o), w, 20);
+        }
     }
 
     #[test]

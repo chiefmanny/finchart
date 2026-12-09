@@ -63,6 +63,9 @@ pub struct WasmChart {
     tick_size: f64,
     heatmap_capacity: Option<usize>,
     trade_cap: usize,
+    /// Whether the timeline holds a `load`ed recording. Streamed `apply_line`
+    /// events are not one: the clock (`advance`/`seek`) leaves them alone.
+    loaded: bool,
     /// The playback clock: seconds since the recording's first event.
     position: f64,
     speed: f64,
@@ -99,6 +102,7 @@ impl WasmChart {
             tick_size,
             heatmap_capacity,
             trade_cap,
+            loaded: false,
             position: 0.0,
             speed: 1.0,
         };
@@ -116,6 +120,7 @@ impl WasmChart {
         self.timeline = Timeline::new(self.fresh_state(), parse_events(text))
             .with_checkpoints(CHECKPOINT_EVERY, DEFAULT_MAX_CHECKPOINTS);
         self.trades = 0;
+        self.loaded = true;
         self.restart();
     }
 
@@ -161,6 +166,9 @@ impl WasmChart {
 
     /// Seconds from the recording's first event to its last.
     pub fn duration(&self) -> f64 {
+        if !self.loaded {
+            return 0.0;
+        }
         let events = self.timeline.events();
         match (events.first(), events.last()) {
             (Some(first), Some(last)) => (last.ts() - first.ts()) as f64,
@@ -170,7 +178,7 @@ impl WasmChart {
 
     /// Whether every event of the loaded recording has been played.
     pub fn finished(&self) -> bool {
-        self.timeline.applied() >= self.timeline.events().len()
+        !self.loaded || self.timeline.applied() >= self.timeline.events().len()
     }
 
     /// Fold one serialized event line (e.g. `T 60 100.0 2 B`) into the chart.
@@ -196,6 +204,7 @@ impl WasmChart {
         self.viewport = Viewport::full(0);
         self.following = true;
         self.trades = 0;
+        self.loaded = false;
         self.position = 0.0;
     }
 
@@ -300,6 +309,9 @@ impl WasmChart {
     /// Fold the timeline to the clock: every event up to the first one stamped
     /// after `start + ⌊position⌋` (timestamps are whole seconds).
     fn fold_to_position(&mut self) {
+        if !self.loaded {
+            return;
+        }
         let Some(start) = self.timeline.events().first().map(MarketEvent::ts) else {
             return;
         };
@@ -524,6 +536,19 @@ mod tests {
 
         c.seek(2_000.0);
         assert_eq!((c.series_len(), c.trade_count()), (len, trades));
+    }
+
+    #[test]
+    fn streamed_lines_are_not_a_recording_the_clock_rewinds() {
+        let mut c = chart();
+        for i in 0..5 {
+            c.apply_line(&format!("T {} 100.{} 1 B", i * 60, i));
+        }
+        let (len, trades) = (c.series_len(), c.trade_count());
+        c.advance(1.0);
+        c.seek(0.0);
+        assert_eq!((c.series_len(), c.trade_count()), (len, trades));
+        assert_eq!(c.duration(), 0.0);
     }
 
     #[test]
