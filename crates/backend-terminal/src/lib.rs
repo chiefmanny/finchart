@@ -8,6 +8,7 @@ mod render;
 mod timefmt;
 
 pub use render::{
-    layout, render_chart, rendered_bar_count, Annotation, ChartOptions, ColorMode, Crosshair,
-    DepthPanel, HeatmapColumn, HeatmapView, Layout, Style, TradeMarker, TradeMarkers,
+    decimals_for_tick, layout, render_chart, rendered_bar_count, Annotation, ChartOptions,
+    ColorMode, Crosshair, DepthPanel, HeatmapColumn, HeatmapView, Layout, Style, TradeMarker,
+    TradeMarkers,
 };

@@ -69,6 +69,11 @@ impl OrderBook {
         }
     }
 
+    /// The price step levels are keyed by.
+    pub fn tick_size(&self) -> f64 {
+        self.tick_size
+    }
+
     fn price_to_tick(&self, price: f64) -> i64 {
         (price / self.tick_size).round() as i64
     }

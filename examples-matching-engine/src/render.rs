@@ -3,7 +3,9 @@
 //! `finchart/src/frame.rs`); kept local so `backend-terminal` stays decoupled from
 //! `ChartState`.
 
-use backend_terminal::{render_chart, ChartOptions, ColorMode, DepthPanel, HeatmapView, Style};
+use backend_terminal::{
+    decimals_for_tick, render_chart, ChartOptions, ColorMode, DepthPanel, HeatmapView, Style,
+};
 use market_core::{BookSide, ChartState};
 use render_core::{cull, Viewport};
 
@@ -67,7 +69,8 @@ pub fn render_state(
             .with_delta(true)
             .with_depth(Some(depth))
             .with_heatmap(heatmap)
-            .with_title(title),
+            .with_title(title)
+            .with_price_decimals(decimals_for_tick(state.tick_size())),
     )
 }
 

@@ -108,6 +108,11 @@ impl ChartState {
         &self.book
     }
 
+    /// The price tick size (the order book's).
+    pub fn tick_size(&self) -> f64 {
+        self.book.tick_size()
+    }
+
     /// The liquidity heatmap, if enabled.
     pub fn heatmap(&self) -> Option<&LiquidityHeatmap> {
         self.heatmap.as_ref()
@@ -151,6 +156,13 @@ mod tests {
     use super::*;
     use crate::candle::CandleSeries;
     use crate::depth::{BookSide, DepthLevel, DepthSnapshot, DepthUpdate};
+
+    #[test]
+    fn tick_size_is_the_books() {
+        let st = ChartState::from_history(CandleSeries::new(), 60, 0.00001, None, 8);
+        assert_eq!(st.tick_size(), 0.00001);
+        assert_eq!(st.book().tick_size(), 0.00001);
+    }
     use crate::live::{Side, Tick};
 
     fn state(heatmap_cap: Option<usize>) -> ChartState {

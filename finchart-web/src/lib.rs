@@ -12,7 +12,8 @@
 use wasm_bindgen::prelude::*;
 
 use backend_terminal::{
-    render_chart, Annotation, ChartOptions, ColorMode, DepthPanel, HeatmapView, Style,
+    decimals_for_tick, render_chart, Annotation, ChartOptions, ColorMode, DepthPanel, HeatmapView,
+    Style,
 };
 use market_core::{parse_event, parse_events, BookSide, CandleSeries, ChartState, MarketEvent};
 use render_core::{cull, Viewport};
@@ -368,7 +369,8 @@ impl WasmChart {
                 .with_depth(Some(depth))
                 .with_heatmap(heatmap)
                 .with_annotations(self.annotations.clone())
-                .with_title(self.status_line()),
+                .with_title(self.status_line())
+                .with_price_decimals(decimals_for_tick(self.tick_size)),
         )
     }
 
@@ -419,6 +421,23 @@ mod tests {
             assert_eq!(line.chars().count(), 120);
         }
         assert!(!out.contains('\u{1b}'), "plain frame has escapes");
+    }
+
+    #[test]
+    fn prices_follow_the_tick_size() {
+        let mut c = WasmChart::new(60, 0.00001, 64, 32, 120, "FX".to_string());
+        for i in 0..5 {
+            c.apply_line(&format!("T {} 1.0800{} 2 B", i * 60, i));
+        }
+        let out = c.render_with(120, 30, ColorMode::Plain);
+        let top = out
+            .lines()
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap();
+        assert_eq!(top.split('.').nth(1).unwrap().len(), 5, "{top}");
     }
 
     #[test]

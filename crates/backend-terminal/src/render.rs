@@ -33,11 +33,32 @@ const ANSI_RED: &str = "\u{1b}[31m";
 const ANSI_RESET: &str = "\u{1b}[0m";
 const ANSI_NOTE: &str = "\u{1b}[33m";
 
-/// Decimal places used for price-axis labels.
-const PRICE_DECIMALS: usize = 2;
+/// Decimal places for prices unless [`ChartOptions::price_decimals`] says otherwise.
+const DEFAULT_PRICE_DECIMALS: usize = 2;
 
-/// Width of the right-side depth panel strip.
+/// Narrowest width of the right-side depth panel strip; wider prices widen it.
 const DEPTH_PANEL_COLS: usize = 18;
+
+/// Columns reserved for a depth level's price (right-aligned), at least.
+const DEPTH_PRICE_COLS: usize = 8;
+
+/// The number of decimals that shows every multiple of `tick` exactly: `0.01` →
+/// 2, `0.00001` → 5, `0.25` → 2, `1.0` → 0. A non-positive or non-finite tick
+/// gives the default (2). Feed the result to [`ChartOptions::price_decimals`].
+pub fn decimals_for_tick(tick: f64) -> usize {
+    if !(tick.is_finite() && tick > 0.0) {
+        return DEFAULT_PRICE_DECIMALS;
+    }
+    const MAX: usize = 12;
+    let mut scaled = tick;
+    for d in 0..MAX {
+        if (scaled - scaled.round()).abs() <= 1e-9 * scaled.abs().max(1.0) {
+            return d;
+        }
+        scaled *= 10.0;
+    }
+    MAX
+}
 
 /// Append plot row `r` to `out`. In `Ansi` mode, runs of same-colored cells are
 /// wrapped in escape codes (reset on color change and at end of row); in `Plain`
@@ -239,6 +260,10 @@ pub struct ChartOptions {
     pub crosshair: Option<Crosshair>,
     /// Status-line prefix label (e.g. `finchart · SYNTH`); may be empty.
     pub title: String,
+    /// Decimal places for every price the chart prints (gutter, status line,
+    /// crosshair readout, depth ladder). Default 2; [`decimals_for_tick`] derives
+    /// it from a tick size.
+    pub price_decimals: usize,
 }
 
 impl ChartOptions {
@@ -311,6 +336,12 @@ impl ChartOptions {
         self.title = title.into();
         self
     }
+
+    /// Decimal places for prices (see [`decimals_for_tick`]).
+    pub fn with_price_decimals(mut self, decimals: usize) -> Self {
+        self.price_decimals = decimals;
+        self
+    }
 }
 
 impl Default for ChartOptions {
@@ -328,6 +359,7 @@ impl Default for ChartOptions {
             annotations: Vec::new(),
             crosshair: None,
             title: String::new(),
+            price_decimals: DEFAULT_PRICE_DECIMALS,
         }
     }
 }
@@ -363,9 +395,10 @@ pub fn render_chart(view: &CulledView, opts: &ChartOptions) -> String {
     let vol_top = plot_top + plot_rows;
     let delta_top = vol_top + volume_rows;
 
-    let lbl_max = price_label(price_max);
-    let lbl_mid = price_label((price_min + price_max) / 2.0);
-    let lbl_min = price_label(price_min);
+    let dp = opts.price_decimals;
+    let lbl_max = price_label(price_max, dp);
+    let lbl_mid = price_label((price_min + price_max) / 2.0, dp);
+    let lbl_min = price_label(price_min, dp);
 
     let ps = g.scale();
     let mut grid = Grid::new(w, h);
@@ -442,7 +475,7 @@ pub fn render_chart(view: &CulledView, opts: &ChartOptions) -> String {
             &mut grid,
             gutter,
             r,
-            &price_label(ps.row_to_price(r - plot_top)),
+            &price_label(ps.row_to_price(r - plot_top), dp),
         );
     }
 
@@ -467,7 +500,15 @@ pub fn render_chart(view: &CulledView, opts: &ChartOptions) -> String {
     // Optional right-side depth panel.
     if depth_cols > 0 {
         if let Some(depth) = &opts.depth {
-            draw_depth_panel(&mut grid, depth, chart_width, depth_cols, plot_top, usable);
+            draw_depth_panel(
+                &mut grid,
+                depth,
+                chart_width,
+                depth_cols,
+                plot_top,
+                usable,
+                dp,
+            );
         }
     }
 
@@ -480,7 +521,7 @@ pub fn render_chart(view: &CulledView, opts: &ChartOptions) -> String {
                     .map(|cells| cells[bar * plot_rows + (r - plot_top)]);
                 (ps.row_to_price(r - plot_top), liq)
             });
-            readout(&bars[bar], at)
+            readout(&bars[bar], at, dp)
         }
         None => compose_status(opts, view.len(), bars.len(), price_min, price_max),
     };
@@ -571,10 +612,9 @@ impl Geometry {
         }
         // Reserve a fixed right strip for the optional depth panel; the chart (gutter
         // + plot + bottom panels + time axis) uses the remaining width.
-        let depth_cols = if opts.depth.is_some() && w >= 60 {
-            DEPTH_PANEL_COLS
-        } else {
-            0
+        let depth_cols = match &opts.depth {
+            Some(depth) if w >= 60 => depth_panel_cols(depth, opts.price_decimals),
+            _ => 0,
         };
         let chart_width = w - depth_cols;
 
@@ -599,7 +639,7 @@ impl Geometry {
         let plot_rows = usable - volume_rows - delta_rows;
 
         let (price_min, price_max) = view.price_extent().unwrap_or((0.0, 1.0));
-        let gutter = gutter_for(price_min, price_max);
+        let gutter = gutter_for(price_min, price_max, opts.price_decimals);
         let plot_cols = chart_width.saturating_sub(gutter);
         if plot_cols == 0 {
             return None;
@@ -642,21 +682,21 @@ impl Geometry {
 /// The crosshair's status line: the bar's time, OHLC, volume and delta, then
 /// (when the cursor is on the price plot) the price there and, with a heatmap, the
 /// average resting bid / ask liquidity in that cell.
-fn readout(bar: &Bar, at: Option<(f64, Option<[f64; 2]>)>) -> String {
+fn readout(bar: &Bar, at: Option<(f64, Option<[f64; 2]>)>, dp: usize) -> String {
     let delta = bar.delta();
     let sign = if delta < 0.0 { "-" } else { "+" };
     let mut s = format!(
         "⌖ {} · O {} H {} L {} C {} · V {} · Δ {sign}{}",
         format_utc_secs(bar.start_ts),
-        price_label(bar.open),
-        price_label(bar.high),
-        price_label(bar.low),
-        price_label(bar.close),
+        price_label(bar.open, dp),
+        price_label(bar.high, dp),
+        price_label(bar.low, dp),
+        price_label(bar.close, dp),
         fmt_qty(bar.volume),
         fmt_qty(delta.abs()),
     );
     if let Some((price, liq)) = at {
-        s.push_str(&format!(" · @ {}", price_label(price)));
+        s.push_str(&format!(" · @ {}", price_label(price, dp)));
         if let Some([bid, ask]) = liq {
             s.push_str(&format!(
                 " · liq bid {} / ask {}",
@@ -679,18 +719,18 @@ fn fmt_qty(v: f64) -> String {
 }
 
 /// A single price-axis label.
-fn price_label(v: f64) -> String {
-    format!("{v:.PRICE_DECIMALS$}")
+fn price_label(v: f64, decimals: usize) -> String {
+    format!("{v:.decimals$}")
 }
 
 /// Width of the price gutter for the given extent: the widest of the max / mid /
 /// min labels, plus one separator column.
-fn gutter_for(price_min: f64, price_max: f64) -> usize {
+fn gutter_for(price_min: f64, price_max: f64, dp: usize) -> usize {
     let mid = (price_min + price_max) / 2.0;
-    price_label(price_max)
+    price_label(price_max, dp)
         .len()
-        .max(price_label(mid).len())
-        .max(price_label(price_min).len())
+        .max(price_label(mid, dp).len())
+        .max(price_label(price_min, dp).len())
         + 1
 }
 
@@ -992,7 +1032,9 @@ fn draw_depth_panel(
     cols: usize,
     top: usize,
     usable: usize,
+    dp: usize,
 ) {
+    let price_cols = depth_price_cols(depth, dp);
     // Rows: ASK header + spread + BID header are fixed; the rest splits per side.
     let per_side = usable.saturating_sub(3) / 2;
     if per_side == 0 {
@@ -1020,7 +1062,7 @@ fn draw_depth_panel(
     for &(price, size) in depth.asks.iter().take(n).rev() {
         put(
             grid,
-            &fmt_depth_level(price, size, max_size, cols),
+            &fmt_depth_level(price, size, max_size, cols, dp, price_cols),
             CellColor::Red,
             row,
         );
@@ -1029,7 +1071,7 @@ fn draw_depth_panel(
 
     let spread = depth
         .spread
-        .map(|s| format!("spr {s:.2}"))
+        .map(|s| format!("spr {}", price_label(s, dp)))
         .unwrap_or_else(|| "spr  —".to_string());
     put(grid, &spread, CellColor::Default, row);
     row += 1;
@@ -1038,7 +1080,7 @@ fn draw_depth_panel(
     for &(price, size) in depth.bids.iter().take(n) {
         put(
             grid,
-            &fmt_depth_level(price, size, max_size, cols),
+            &fmt_depth_level(price, size, max_size, cols, dp, price_cols),
             CellColor::Green,
             row,
         );
@@ -1049,9 +1091,36 @@ fn draw_depth_panel(
     }
 }
 
-/// Format one depth level as `price size bar` within `cols` columns.
-fn fmt_depth_level(price: f64, size: f64, max_size: f64, cols: usize) -> String {
-    let head = format!("{price:>8.2} {size:>4.0}");
+/// Columns for a depth level's price: the widest level price, at least
+/// [`DEPTH_PRICE_COLS`].
+fn depth_price_cols(depth: &DepthPanel, dp: usize) -> usize {
+    depth
+        .bids
+        .iter()
+        .chain(&depth.asks)
+        .map(|&(p, _)| price_label(p, dp).len())
+        .fold(DEPTH_PRICE_COLS, usize::max)
+}
+
+/// Width of the depth strip: room for `price size` plus a short size bar, at
+/// least [`DEPTH_PANEL_COLS`]. Wide prices widen it rather than being cut off.
+fn depth_panel_cols(depth: &DepthPanel, dp: usize) -> usize {
+    // price, space, 4-col size, space, ≥4-col bar.
+    let need = depth_price_cols(depth, dp) + 10;
+    need.max(DEPTH_PANEL_COLS)
+}
+
+/// Format one depth level as `price size bar` within `cols` columns, the price
+/// right-aligned in `price_cols`.
+fn fmt_depth_level(
+    price: f64,
+    size: f64,
+    max_size: f64,
+    cols: usize,
+    dp: usize,
+    price_cols: usize,
+) -> String {
+    let head = format!("{:>price_cols$} {size:>4.0}", price_label(price, dp));
     let bar_room = cols.saturating_sub(head.chars().count() + 1);
     let bars = if max_size > 0.0 {
         ((size / max_size) * bar_room as f64).round() as usize
@@ -1167,7 +1236,9 @@ fn compose_status(
         s.push_str(" · ");
     }
     s.push_str(&format!(
-        "{visible} candles → {bars} bars · {price_min:.2}-{price_max:.2} · {}",
+        "{visible} candles → {bars} bars · {}-{} · {}",
+        price_label(price_min, opts.price_decimals),
+        price_label(price_max, opts.price_decimals),
         opts.style.label()
     ));
     if opts.heatmap.is_some() {
@@ -1246,6 +1317,128 @@ mod tests {
         assert_eq!(o.title, "t");
     }
 
+    // --- price precision ------------------------------------------------------
+
+    #[test]
+    fn decimals_follow_the_tick_size() {
+        assert_eq!(decimals_for_tick(0.01), 2);
+        assert_eq!(decimals_for_tick(0.05), 2);
+        assert_eq!(decimals_for_tick(0.25), 2);
+        assert_eq!(decimals_for_tick(0.5), 1);
+        assert_eq!(decimals_for_tick(1.0), 0);
+        assert_eq!(decimals_for_tick(5.0), 0);
+        assert_eq!(decimals_for_tick(0.00001), 5);
+        assert_eq!(decimals_for_tick(0.00000001), 8);
+        // Nonsense ticks fall back to the default.
+        assert_eq!(decimals_for_tick(0.0), 2);
+        assert_eq!(decimals_for_tick(-1.0), 2);
+        assert_eq!(decimals_for_tick(f64::NAN), 2);
+    }
+
+    #[test]
+    fn price_decimals_default_to_two() {
+        assert_eq!(ChartOptions::default().price_decimals, 2);
+        assert_eq!(
+            ChartOptions::new(10, 10)
+                .with_price_decimals(5)
+                .price_decimals,
+            5
+        );
+    }
+
+    /// A EUR/USD-like series between 1.08001 and 1.08345.
+    fn fx_series() -> CandleSeries {
+        let mut s = CandleSeries::new();
+        for i in 0..20 {
+            let base = 1.08001 + i as f64 * 0.00018;
+            s.push(market_core::Candle {
+                ts: 1_600_000_000 + i * 60,
+                open: base,
+                high: (base + 0.00004).min(1.08345),
+                low: base,
+                close: base + 0.00002,
+                volume: 10.0,
+            });
+        }
+        s
+    }
+
+    fn assert_frame_size(out: &str, w: usize, h: usize) {
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), h);
+        for l in lines {
+            assert_eq!(l.chars().count(), w, "{l:?}");
+        }
+    }
+
+    #[test]
+    fn five_decimal_prices_show_in_gutter_status_depth_and_readout() {
+        let s = fx_series();
+        let view = cull(&s, &Viewport::full(s.len()));
+        let depth = DepthPanel {
+            bids: vec![(1.08340, 5.0)],
+            asks: vec![(1.08350, 7.0)],
+            spread: Some(0.0001),
+        };
+        let o = ChartOptions::new(120, 30)
+            .with_price_decimals(5)
+            .with_depth(Some(depth))
+            .with_title("fx");
+        let out = render_chart(&view, &o);
+        assert_frame_size(&out, 120, 30);
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(lines[0].contains("1.08001-1.08345"), "{}", lines[0]);
+        assert!(lines[1].starts_with("1.08345"), "{}", lines[1]);
+        assert!(out.contains(" 1.08350"), "ask level");
+        assert!(out.contains(" 1.08340"), "bid level");
+        assert!(out.contains("spr 0.00010"), "spread");
+
+        let l = layout(&view, &o).unwrap();
+        let row = l.plot_top + 2;
+        let o = o.with_crosshair(Some(Crosshair {
+            col: l.bar_centers[3],
+            row: Some(row),
+        }));
+        let out = render_chart(&view, &o);
+        let status = out.lines().next().unwrap();
+        assert!(
+            status.contains(&format!("@ {:.5}", l.price_at(row).unwrap())),
+            "{status}"
+        );
+        assert!(
+            status.contains(&format!("O {:.5}", s.get(3).unwrap().open)),
+            "{status}"
+        );
+    }
+
+    #[test]
+    fn wide_depth_prices_widen_the_ladder_instead_of_overflowing() {
+        let mut s = CandleSeries::new();
+        for i in 0..20 {
+            s.push(market_core::Candle {
+                ts: i * 60,
+                open: 64000.0,
+                high: 64000.5,
+                low: 63999.5,
+                close: 64000.25,
+                volume: 1.0,
+            });
+        }
+        let view = cull(&s, &Viewport::full(s.len()));
+        let depth = DepthPanel {
+            bids: vec![(64000.12345, 2.0)],
+            asks: vec![(64000.22345, 3.0)],
+            spread: Some(0.1),
+        };
+        let o = ChartOptions::new(120, 30)
+            .with_price_decimals(5)
+            .with_depth(Some(depth));
+        let out = render_chart(&view, &o);
+        assert_frame_size(&out, 120, 30);
+        assert!(out.contains("64000.12345 "), "bid price whole");
+        assert!(out.contains("64000.22345 "), "ask price whole");
+    }
+
     // --- bar cell-placement primitives ---------------------------------------
 
     #[test]
@@ -1306,20 +1499,9 @@ mod tests {
     }
 
     fn opts(width: usize, height: usize, style: Style) -> ChartOptions {
-        ChartOptions {
-            width,
-            height,
-            color: ColorMode::Plain,
-            style,
-            show_volume: false,
-            show_delta: false,
-            depth: None,
-            heatmap: None,
-            trades: None,
-            annotations: Vec::new(),
-            crosshair: None,
-            title: "finchart · SYNTH".to_string(),
-        }
+        ChartOptions::new(width, height)
+            .with_style(style)
+            .with_title("finchart · SYNTH")
     }
 
     // --- annotations -----------------------------------------------------------
