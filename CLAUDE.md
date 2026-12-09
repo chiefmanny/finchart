@@ -67,12 +67,19 @@ cargo clippy --workspace --all-targets  # lint (keep clean)
 #   -> .github/workflows/release.yml (cargo-dist; config in dist-workspace.toml; `dist plan` to preview,
 #   `dist generate` after changing it). Ships only `finchart` (macOS/Linux, shell installer).
 cargo fmt                   # format (keep clean; CI-style check: cargo fmt --check)
+cargo publish --dry-run -p finchart-market -p finchart-render -p finchart-terminal -p finchart-ratatui   # crates.io check (the user publishes)
 ```
 
 Rust toolchain: 1.96 (workspace `rust-version`). `Cargo.lock` is committed for
 reproducible benchmarks (not gitignored).
 
 ## Workspace layout
+
+Package names differ from directories: `crates/market-core` publishes as
+`finchart-market` (imported `finchart_market`), `crates/render-core` as
+`finchart-render`, `crates/backend-terminal` as `finchart-terminal`; use the
+package names with `-p` (`cargo tree -p finchart-market`). Each library crate
+has a README (doctested via `ReadmeDoctests`) and `#![warn(missing_docs)]`.
 
 ```text
 crates/
@@ -86,7 +93,9 @@ finchart-ratatui/    # lib: ChartWidget (ratatui-core Widget) = render_cells cop
 web/                 # static browser demo: index.html + main.js (xterm.js) + build.sh + scenarios/*.txt; pkg/ is generated (gitignored)
 ```
 
-Dependency direction: `backend-terminal` → `render-core` → `market-core`.
+Dependency direction: `backend-terminal` → `render-core` → `market-core`
+(published as `finchart-terminal` → `finchart-render` → `finchart-market`;
+`finchart-ratatui` sits on top of all three).
 The binaries depend on all three. The core crates stay **zero-dependency**:
 `crossterm` is confined to `finchart`/`examples-matching-engine`, all
 gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
@@ -109,7 +118,7 @@ in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored pr
   pan/zoom/follow; terminal-free and tested. `pointer::Pointer` is the shared
   crosshair + mouse state for `browse`/`replay` (`c` toggle, `,`/`.` step a bar,
   `Esc` hides it before quitting; hover = crosshair, wheel = zoom, drag = pan, with
-  fractional drag accumulation); it maps events using `backend_terminal::layout`.
+  fractional drag accumulation); it maps events using `finchart_terminal::layout`.
   `nav::Navigator` holds the follow-or-hold viewport (+ the `Pointer`) for the
   streaming views (`live`, `replay`). `Screen::enter` always captures the mouse;
   `live` advances its market on a fixed deadline regardless of input, so mouse
@@ -127,7 +136,7 @@ in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored pr
   (`[start, end)`), not by time. `Viewport::pan/zoom/full` are pure and clamped
   (`MIN_CANDLES` floor); the TUI's keys are thin wrappers over them. There is
   intentionally no `TimeRange` type yet — nothing consumes it.
-- **Display-resolution LOD.** `render_core::aggregate(view, target_bars)` buckets
+- **Display-resolution LOD.** `finchart_render::aggregate(view, target_bars)` buckets
   visible candles into OHLC `Bar`s when candles exceed columns, so the renderer
   never overplots (preserves O/H/L/C + summed volume). `target_bars` comes from
   `plot_cols / style.cell_width`. **Range index:** `CandleSeries` keeps sealed
@@ -141,7 +150,7 @@ in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored pr
   (`INDEX_MIN_SPAN`; shorter runs scan, so normal-zoom sums stay bit-identical).
   `cumulative_delta` reads it too. `finchart bench` shows the zoomed-out frame
   indexed (`all`) vs scanned (`scan`).
-- **Incremental candle building (live).** `market_core::CandleBuilder` folds a
+- **Incremental candle building (live).** `finchart_market::CandleBuilder` folds a
   `Tick` stream into a `CandleSeries`: the forming candle is the *last element*,
   mutated in place via `CandleSeries::update_last` (new open = prior close, then
   high/low/close/volume fold in per tick); an interval boundary pushes a new
@@ -164,7 +173,7 @@ in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored pr
   green-up / red-down bars around a `─` baseline. `generate()` fills history flow
   from a separate RNG stream (so OHLCV bytes are unchanged), skewed by candle
   direction.
-- **Level 2 depth.** `market_core::OrderBook` is keyed by integer price *ticks*
+- **Level 2 depth.** `finchart_market::OrderBook` is keyed by integer price *ticks*
   (`round(price / tick_size)` → `BTreeMap<i64, f64>` per side), so levels match
   exactly across updates and each side stays sorted for free; prices are `f64` at
   the API. It's a faithful feed mirror: `apply_snapshot`/`apply_update`
@@ -174,7 +183,7 @@ in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored pr
   deterministic non-crossing ladder around a mid plus liquidity-shifting updates.
   `render_chart`'s `depth: Option<DepthPanel>` draws a fixed-width right-side
   ladder (top asks / spread / top bids) — total dimensions stay `width × height`.
-- **Liquidity heatmap.** `market_core::LiquidityHeatmap` is a bounded rolling
+- **Liquidity heatmap.** `finchart_market::LiquidityHeatmap` is a bounded rolling
   window (`VecDeque`) of time-bucket columns, each holding **separate bid/ask**
   `BTreeMap<i64, f64>` liquidity per price *tick* — absolute keys, so price drift
   is handled and price→row bucketing happens at render time. `record(&book, ts)`
@@ -198,13 +207,13 @@ in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored pr
   ones. The heatmap is **off by default in
   the interactive viewer** (`ReplayConfig.show_heatmap`); it is on in the live
   snapshot and scenarios. Not a footprint chart.
-- **Scenarios.** `market_core::scenario(ScenarioConfig)` produces deterministic
+- **Scenarios.** `finchart_market::scenario(ScenarioConfig)` produces deterministic
   market-structure step sequences (`ScenarioKind`: static/pulled ask/bid walls, ask
   sweep, bid reload) — each step a book snapshot + executed trades. The
   `finchart scenario <name> [dir]` runner renders them with the
   heatmap + trade markers so structure (walls, pulls, sweeps) is legible.
 - **Neutral feed boundary.** All ingestion goes through one path:
-  `market_core::MarketEvent` (`Trade`/`DepthSnapshot`/`DepthUpdate`/`Heartbeat`) →
+  `finchart_market::MarketEvent` (`Trade`/`DepthSnapshot`/`DepthUpdate`/`Heartbeat`) →
   `ChartState::apply` → `ApplyResult`. `ChartState` owns the `CandleBuilder` +
   `OrderBook` + optional `LiquidityHeatmap` + a bounded recent-trades ring;
   `Trade` folds a candle, depth events update the book, and `Heartbeat` is the
@@ -264,7 +273,7 @@ in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored pr
   bar, no LOD); `set_heatmap` gates drawing (per-scenario default, `m`/button); the
   xterm theme is GitHub Dark (the tapes' theme); the status line mirrors
   `Player::status` (speed, position, CVD). Both players sit on
-  `market_core::Timeline` (events + a `ChartState` folded to a time + seek
+  `finchart_market::Timeline` (events + a `ChartState` folded to a time + seek
   checkpoints): `seek(ts)` leaves exactly a fresh fold up to the first event
   stamped after `ts`; seeking back restores the latest checkpoint whose prefix
   max ts ≤ target (`ChartState::checkpoint`/`restore`: builder mark + book +
@@ -345,7 +354,7 @@ a **heatmap** background layer; `metrics.json` adds order-flow fields
 heatmap fields (`heatmap_time_buckets`, `heatmap_price_buckets`,
 `visible_heatmap_cells`, `max_liquidity`) on top of update/render timings. The
 three frame texts are byte-deterministic; timings are not. Logic lives in
-`finchart/src/live/snapshot.rs`; HTML uses the shared `backend_terminal::html`.
+`finchart/src/live/snapshot.rs`; HTML uses the shared `finchart_terminal::html`.
 
 See `docs/verification.md` for the full workflow and acceptance criteria.
 

@@ -134,14 +134,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "backend-terminal"
-version = "0.1.0"
-dependencies = [
- "market-core",
- "render-core",
-]
-
-[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -455,12 +447,12 @@ dependencies = [
 name = "examples-matching-engine"
 version = "0.1.0"
 dependencies = [
- "backend-terminal",
  "crossterm 0.28.1",
- "market-core",
+ "finchart-market",
+ "finchart-render",
+ "finchart-terminal",
  "prost",
  "protoc-bin-vendored",
- "render-core",
  "tokio",
  "tonic",
  "tonic-build",
@@ -497,30 +489,49 @@ dependencies = [
 name = "finchart"
 version = "0.1.0"
 dependencies = [
- "backend-terminal",
  "crossterm 0.28.1",
- "market-core",
- "render-core",
+ "finchart-market",
+ "finchart-render",
+ "finchart-terminal",
 ]
+
+[[package]]
+name = "finchart-market"
+version = "0.1.0"
 
 [[package]]
 name = "finchart-ratatui"
 version = "0.1.0"
 dependencies = [
- "backend-terminal",
- "market-core",
+ "finchart-market",
+ "finchart-render",
+ "finchart-terminal",
  "ratatui",
  "ratatui-core",
- "render-core",
+]
+
+[[package]]
+name = "finchart-render"
+version = "0.1.0"
+dependencies = [
+ "finchart-market",
+]
+
+[[package]]
+name = "finchart-terminal"
+version = "0.1.0"
+dependencies = [
+ "finchart-market",
+ "finchart-render",
 ]
 
 [[package]]
 name = "finchart-web"
 version = "0.1.0"
 dependencies = [
- "backend-terminal",
- "market-core",
- "render-core",
+ "finchart-market",
+ "finchart-render",
+ "finchart-terminal",
  "wasm-bindgen",
 ]
 
@@ -960,10 +971,6 @@ dependencies = [
  "nix 0.32.0",
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "market-core"
-version = "0.1.0"
 
 [[package]]
 name = "matchit"
@@ -1674,13 +1681,6 @@ name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
-
-[[package]]
-name = "render-core"
-version = "0.1.0"
-dependencies = [
- "market-core",
-]
 
 [[package]]
 name = "rustc_version"

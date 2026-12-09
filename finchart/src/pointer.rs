@@ -3,8 +3,8 @@
 //! Pure state: the views pass in events and the current [`Layout`] and get back
 //! what to do with the viewport, so all of this is testable without a terminal.
 
-use backend_terminal::{Crosshair, Layout};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use finchart_terminal::{Crosshair, Layout};
 
 /// Viewport zoom factors for the wheel (and the views' zoom keys).
 pub const ZOOM_IN: f64 = 0.8;
@@ -113,10 +113,10 @@ fn nearest_bar(layout: &Layout, col: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use backend_terminal::{layout, ChartOptions, Layout};
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-    use market_core::{generate, GenConfig};
-    use render_core::{cull, Viewport};
+    use finchart_market::{generate, GenConfig};
+    use finchart_render::{cull, Viewport};
+    use finchart_terminal::{layout, ChartOptions, Layout};
 
     /// A 120x30 chart of 60 candles (no aggregation: 60 bars fit).
     fn chart_layout() -> Layout {

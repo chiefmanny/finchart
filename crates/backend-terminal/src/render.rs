@@ -3,8 +3,8 @@
 
 use crate::grid::{CellColor, CellGrid};
 use crate::timefmt::{format_utc, format_utc_secs};
-use market_core::{BookSide, LiquidityHeatmap};
-use render_core::{aggregate, Bar, CulledView, PriceScale};
+use finchart_market::{BookSide, LiquidityHeatmap};
+use finchart_render::{aggregate, Bar, CulledView, PriceScale};
 
 /// Open/close tick glyphs for the OHLC bar style.
 const OPEN_TICK: char = '╴'; // left tick at the open price
@@ -78,6 +78,7 @@ impl Style {
         }
     }
 
+    /// A short name for status lines (`OHLC`, `Candles`).
     pub fn label(self) -> &'static str {
         match self {
             Style::OhlcBars => "OHLC",
@@ -95,6 +96,7 @@ pub struct DepthPanel {
     pub bids: Vec<(f64, f64)>,
     /// Best-first (ascending price).
     pub asks: Vec<(f64, f64)>,
+    /// Best ask minus best bid, if both sides exist.
     pub spread: Option<f64>,
 }
 
@@ -108,7 +110,9 @@ pub type HeatmapColumn = (i64, Vec<(f64, f64, bool)>);
 /// the heatmap store; [`HeatmapView::from_heatmap`] converts one.
 #[derive(Debug, Clone, Default)]
 pub struct HeatmapView {
+    /// Columns, oldest first.
     pub columns: Vec<HeatmapColumn>,
+    /// The largest liquidity in the source heatmap (informational).
     pub max_liquidity: f64,
 }
 
@@ -137,14 +141,18 @@ impl HeatmapView {
 /// contains `ts`; `buy` selects the glyph/color.
 #[derive(Debug, Clone, Copy)]
 pub struct TradeMarker {
+    /// Execution price.
     pub price: f64,
+    /// Execution time (epoch seconds).
     pub ts: i64,
+    /// Buyer-initiated (`▲`) rather than seller-initiated (`▼`).
     pub buy: bool,
 }
 
 /// A render-ready set of executed-trade markers overlaid on the price plot.
 #[derive(Debug, Clone, Default)]
 pub struct TradeMarkers {
+    /// The markers, oldest first.
     pub markers: Vec<TradeMarker>,
 }
 
@@ -156,6 +164,7 @@ pub struct TradeMarkers {
 pub struct Annotation {
     /// Epoch seconds, on the same clock as the candles.
     pub ts: i64,
+    /// Text drawn beside the rule.
     pub label: String,
 }
 
@@ -164,7 +173,9 @@ pub struct Annotation {
 /// rule and the price (and heatmap liquidity) at that row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Crosshair {
+    /// Screen column (the bar under it is selected).
     pub col: usize,
+    /// Screen row, for a price rule and readout; `None` for a bar-only crosshair.
     pub row: Option<usize>,
 }
 
@@ -175,7 +186,7 @@ pub struct Crosshair {
 /// fields of a `new`/`default` value).
 ///
 /// ```
-/// use backend_terminal::{ChartOptions, ColorMode, Style};
+/// use finchart_terminal::{ChartOptions, ColorMode, Style};
 /// let opts = ChartOptions::new(120, 30)
 ///     .with_color(ColorMode::Ansi)
 ///     .with_style(Style::Candles)
@@ -186,9 +197,13 @@ pub struct Crosshair {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ChartOptions {
+    /// Frame width in terminal cells.
     pub width: usize,
+    /// Frame height in terminal cells.
     pub height: usize,
+    /// Plain text or ANSI color.
     pub color: ColorMode,
+    /// OHLC bars or block candles.
     pub style: Style,
     /// Show a volume panel below the price plot.
     pub show_volume: bool,
@@ -501,9 +516,13 @@ pub fn rendered_bar_count(view: &CulledView, opts: &ChartOptions) -> usize {
 /// to hold a plot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
+    /// First screen column of the price plot (after the gutter).
     pub plot_left: usize,
+    /// Columns in the price plot.
     pub plot_cols: usize,
+    /// First screen row of the price plot.
     pub plot_top: usize,
+    /// Rows in the price plot.
     pub plot_rows: usize,
     /// Columns per bar.
     pub cell: usize,
@@ -1227,8 +1246,8 @@ fn grid_to_string(grid: &CellGrid, color: ColorMode) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use market_core::CandleSeries;
-    use render_core::{cull, Viewport};
+    use finchart_market::CandleSeries;
+    use finchart_render::{cull, Viewport};
 
     fn bar(open: f64, high: f64, low: f64, close: f64) -> Bar {
         Bar {
@@ -1319,7 +1338,7 @@ mod tests {
     fn render_cells_carries_bar_direction_colors() {
         let mut s = CandleSeries::new();
         for (i, (o, c)) in [(100.0, 104.0), (104.0, 100.0)].into_iter().enumerate() {
-            s.push(market_core::Candle {
+            s.push(finchart_market::Candle {
                 ts: i as i64 * 60,
                 open: o,
                 high: 105.0,
@@ -1376,7 +1395,7 @@ mod tests {
         let mut s = CandleSeries::new();
         for i in 0..20 {
             let base = 1.08001 + i as f64 * 0.00018;
-            s.push(market_core::Candle {
+            s.push(finchart_market::Candle {
                 ts: 1_600_000_000 + i * 60,
                 open: base,
                 high: (base + 0.00004).min(1.08345),
@@ -1440,7 +1459,7 @@ mod tests {
     fn wide_depth_prices_widen_the_ladder_instead_of_overflowing() {
         let mut s = CandleSeries::new();
         for i in 0..20 {
-            s.push(market_core::Candle {
+            s.push(finchart_market::Candle {
                 ts: i * 60,
                 open: 64000.0,
                 high: 64000.5,
@@ -1512,7 +1531,7 @@ mod tests {
     // --- render_chart (V2) ---------------------------------------------------
 
     fn gen(count: usize) -> CandleSeries {
-        market_core::generate(&market_core::GenConfig {
+        finchart_market::generate(&finchart_market::GenConfig {
             seed: 7,
             count,
             start_ts: 1_600_000_000,
@@ -1852,7 +1871,7 @@ mod tests {
 
     /// A synthetic side-aware heatmap spanning the view's price range: bids in the
     /// lower half, asks in the upper half, with a liquidity gradient.
-    fn heatmap_for(view: &render_core::CulledView) -> HeatmapView {
+    fn heatmap_for(view: &finchart_render::CulledView) -> HeatmapView {
         let (lo, hi) = view.price_extent().unwrap();
         let rows = 30usize;
         let split = (lo + hi) / 2.0;
@@ -1988,7 +2007,7 @@ mod tests {
     fn quad() -> CandleSeries {
         let mut s = CandleSeries::new();
         for (i, high) in [99.2, 99.2, 99.2, 102.0].into_iter().enumerate() {
-            s.push(market_core::Candle {
+            s.push(finchart_market::Candle {
                 ts: i as i64 * 60,
                 open: 99.0,
                 high,
@@ -2134,7 +2153,7 @@ mod tests {
         o
     }
 
-    fn quad_view(s: &CandleSeries) -> render_core::CulledView<'_> {
+    fn quad_view(s: &CandleSeries) -> finchart_render::CulledView<'_> {
         cull(s, &Viewport::full(s.len()))
     }
 

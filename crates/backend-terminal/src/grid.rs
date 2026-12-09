@@ -41,7 +41,9 @@ impl CellColor {
 /// One terminal cell: a glyph and its color role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Cell {
+    /// The glyph.
     pub ch: char,
+    /// Its color role.
     pub color: CellColor,
 }
 

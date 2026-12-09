@@ -15,9 +15,9 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use backend_terminal::{render_chart, rendered_bar_count, ChartOptions, ColorMode, Style};
-use market_core::{generate, CandleSeries, GenConfig};
-use render_core::{cull, Viewport};
+use finchart_market::{generate, CandleSeries, GenConfig};
+use finchart_render::{cull, Viewport};
+use finchart_terminal::{render_chart, rendered_bar_count, ChartOptions, ColorMode, Style};
 
 // --- Fixed, deterministic inputs ---------------------------------------------
 
@@ -64,9 +64,9 @@ pub(crate) fn chart(style: Style, color: ColorMode) -> String {
 
 /// Render the fixed chart as a self-contained dark-background HTML page that
 /// preserves spacing and shows up/down candle colors. Uses the default OHLC
-/// style. Delegates to the shared `backend_terminal::html` exporter.
+/// style. Delegates to the shared `finchart_terminal::html` exporter.
 pub(crate) fn chart_html() -> String {
-    backend_terminal::html::to_document(&chart(Style::OhlcBars, ColorMode::Ansi))
+    finchart_terminal::html::to_document(&chart(Style::OhlcBars, ColorMode::Ansi))
 }
 
 // --- Metrics ------------------------------------------------------------------
@@ -198,7 +198,7 @@ pub(crate) fn write_all(dir: &Path) -> io::Result<Vec<std::path::PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use backend_terminal::ColorMode;
+    use finchart_terminal::ColorMode;
 
     #[test]
     fn plain_chart_is_deterministic() {

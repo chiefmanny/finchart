@@ -2,12 +2,12 @@
 //! optional liquidity heatmap behind it), volume and order-flow delta panels, and
 //! a Level 2 ladder on the right.
 
-use backend_terminal::{
+use finchart_market::{BookSide, ChartState};
+use finchart_render::{cull, CulledView, Viewport};
+use finchart_terminal::{
     decimals_for_tick, layout as chart_layout, render_chart, ChartOptions, ColorMode, Crosshair,
     DepthPanel, HeatmapView, Layout, Style,
 };
-use market_core::{BookSide, ChartState};
-use render_core::{cull, CulledView, Viewport};
 
 /// Levels shown per side in the depth ladder.
 pub const DEPTH_LEVELS: usize = 6;
@@ -72,7 +72,7 @@ fn options(state: &ChartState, view: &CulledView, frame: &Frame) -> ChartOptions
 #[cfg(test)]
 mod tests {
     use super::*;
-    use market_core::{Candle, CandleSeries};
+    use finchart_market::{Candle, CandleSeries};
 
     fn decimals_of(label: &str) -> usize {
         label.split('.').nth(1).map_or(0, str::len)

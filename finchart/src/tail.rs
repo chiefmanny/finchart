@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use market_core::{parse_event, MarketEvent};
+use finchart_market::{parse_event, MarketEvent};
 
 /// What a [`Tail::poll`] found.
 #[derive(Debug, PartialEq)]
@@ -70,7 +70,7 @@ impl Tail {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use market_core::MarketEvent;
+    use finchart_market::MarketEvent;
     use std::fs::OpenOptions;
     use std::io::Write;
 

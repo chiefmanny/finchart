@@ -1,6 +1,6 @@
 # Library Readiness V1 — Plan
 
-> Status: in progress. Make the core crates embeddable (cell grid + ratatui
+> Status: implemented. Make the core crates embeddable (cell grid + ratatui
 > widget), correct for any tick size, fast at any zoom and on any seek, with a
 > stable options API, and ready for crates.io (prepare only — no publish).
 

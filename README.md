@@ -352,6 +352,44 @@ seeking from the end back to the middle takes 0.24 ms (4,010 events re-applied)
 against 21.8 ms refolding from the start, and checkpoints stay bounded at 128
 however long the session is.
 
+## Use it as a library
+
+The engine is four crates, all pure Rust with no dependencies of their own
+except the ratatui widget:
+
+| Crate | What it gives you |
+|---|---|
+| `finchart-market` | `CandleSeries`, `OrderBook`, `LiquidityHeatmap`, the `MarketEvent` → `ChartState` feed boundary, the event text format, replay `Timeline`s, seeded data |
+| `finchart-render` | `Viewport` (pan, zoom, tail), zero-copy `cull`, level-of-detail `aggregate`, price/time scales |
+| `finchart-terminal` | `render_chart` (plain or ANSI `String`), `render_cells` (a `CellGrid` of glyphs and color roles), `layout` for mouse hit-testing |
+| `finchart-ratatui` | `ChartWidget`, a ratatui widget with a `Theme` |
+
+Feed your own data through `ChartState`, or build a `CandleSeries` directly, then
+cull and render:
+
+```rust
+use finchart_market::{CandleSeries, ChartState, MarketEvent};
+use finchart_render::{cull, Viewport};
+use finchart_terminal::{decimals_for_tick, render_chart, ChartOptions, ColorMode};
+
+let mut state = ChartState::from_history(CandleSeries::new(), 60, 0.00001, None, 0);
+for event in my_feed() {          // your trades and book updates as MarketEvents
+    state.apply(&event);
+}
+let view = cull(state.series(), &Viewport::tail(state.series().len(), 120));
+let opts = ChartOptions::new(120, 30)
+    .with_color(ColorMode::Ansi)
+    .with_volume(true)
+    .with_delta(true)
+    .with_price_decimals(decimals_for_tick(state.tick_size())); // 5 for a 0.00001 tick
+print!("{}", render_chart(&view, &opts));
+```
+
+In a ratatui app, render `finchart_ratatui::ChartWidget::new(view).options(opts)`
+into any area instead (`cargo run -p finchart-ratatui --example basic` shows one
+inside a bordered block). `render_cells` serves any other host that draws a grid
+of characters. Each crate's README and docs have a runnable example.
+
 ## Also in the browser
 
 The same renderer compiles to WebAssembly (`finchart-web`). A static page in
@@ -373,8 +411,9 @@ See [`web/README.md`](web/README.md) for details.
 ## Limitations and status
 
 This is a personal engineering project at version 0.1. The `finchart` binary is
-released (see [`CHANGELOG.md`](CHANGELOG.md)); the library crates are not yet
-published to crates.io, and their API is unstable.
+released (see [`CHANGELOG.md`](CHANGELOG.md)). The library crates are ready for
+crates.io (see [Use it as a library](#use-it-as-a-library)) but not yet
+published; while they are at 0.x, minor versions may change their API.
 
 - **Text rendering only.** There is no Canvas or WebGPU backend.
 - **Arrival-time bucketing.** The engine's fill messages carry no timestamp, so
@@ -416,10 +455,11 @@ date.
 ## Repository layout
 
 ```text
-crates/market-core/        MarketEvent, ChartState, CandleSeries/CandleBuilder, OrderBook,
-                           LiquidityHeatmap, seeded generators, scripted scenarios
-crates/render-core/        Viewport, cull → CulledView, aggregate (LOD), price/time scales
-crates/backend-terminal/   render_chart (plain / ANSI), annotations, HTML export, UTC time axis
+crates/market-core/        finchart-market: MarketEvent, ChartState, Timeline, CandleSeries
+                           (+ range index), OrderBook, LiquidityHeatmap, generators, scenarios
+crates/render-core/        finchart-render: Viewport, cull → CulledView, aggregate (LOD), scales
+crates/backend-terminal/   finchart-terminal: render_chart / render_cells, annotations, HTML export
+finchart-ratatui/          finchart-ratatui: ChartWidget for ratatui (+ examples/basic.rs)
 finchart/                  the `finchart` CLI: live, browse, replay, bench, snapshot, scenario, record
 examples-matching-engine/  gRPC adapter (own binary): engine streams → MarketEvent (+ vendored proto)
 finchart-web/              wasm-bindgen wrapper (WasmChart)

@@ -1,7 +1,7 @@
 //! Deterministic market-structure scenario snapshots.
 //!
 //! Each scenario drives a synthetic order book from a scripted
-//! `market_core::scenario`, records a liquidity heatmap, builds a candle price
+//! `finchart_market::scenario`, records a liquidity heatmap, builds a candle price
 //! line, and renders a zoomed view with the heatmap layer + executed-trade
 //! markers — making the heatmap interpretable. Fully deterministic.
 
@@ -10,13 +10,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use backend_terminal::{
-    html, render_chart, ChartOptions, ColorMode, HeatmapView, Style, TradeMarker, TradeMarkers,
-};
-use market_core::{
+use finchart_market::{
     scenario, Candle, CandleSeries, ChartState, MarketEvent, ScenarioConfig, ScenarioKind, Side,
 };
-use render_core::{cull, Viewport};
+use finchart_render::{cull, Viewport};
+use finchart_terminal::{
+    html, render_chart, ChartOptions, ColorMode, HeatmapView, Style, TradeMarker, TradeMarkers,
+};
 
 pub(crate) const CHART_WIDTH: usize = 120;
 pub(crate) const CHART_HEIGHT: usize = 30;

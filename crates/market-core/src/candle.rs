@@ -9,10 +9,15 @@
 pub struct Candle {
     /// Candle open time (epoch seconds in the MVP).
     pub ts: i64,
+    /// Opening price.
     pub open: f64,
+    /// Highest traded price.
     pub high: f64,
+    /// Lowest traded price.
     pub low: f64,
+    /// Closing (or latest, while forming) price.
     pub close: f64,
+    /// Traded volume.
     pub volume: f64,
 }
 
@@ -232,18 +237,23 @@ impl CandleSeries {
     pub fn ts(&self) -> &[i64] {
         &self.ts
     }
+    /// Zero-copy borrow of the open column.
     pub fn open(&self) -> &[f64] {
         &self.open
     }
+    /// Zero-copy borrow of the high column.
     pub fn high(&self) -> &[f64] {
         &self.high
     }
+    /// Zero-copy borrow of the low column.
     pub fn low(&self) -> &[f64] {
         &self.low
     }
+    /// Zero-copy borrow of the close column.
     pub fn close(&self) -> &[f64] {
         &self.close
     }
+    /// Zero-copy borrow of the volume column.
     pub fn volume(&self) -> &[f64] {
         &self.volume
     }

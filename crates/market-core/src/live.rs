@@ -14,7 +14,9 @@ use crate::candle::{Candle, CandleSeries};
 /// `Sell` = seller-initiated — its size adds to sell volume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
+    /// The buyer was the aggressor (lifted the offer).
     Buy,
+    /// The seller was the aggressor (hit the bid).
     Sell,
 }
 
@@ -23,6 +25,7 @@ pub enum Side {
 pub struct Tick {
     /// Event time (epoch seconds).
     pub ts: i64,
+    /// Trade price.
     pub price: f64,
     /// Traded size; added to the forming candle's total volume, and to buy/sell
     /// volume according to [`side`](Tick::side).
@@ -34,7 +37,9 @@ pub struct Tick {
 /// Aggressive buy/sell volume for one candle. Per-candle delta is `buy - sell`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Flow {
+    /// Aggressive buy volume.
     pub buy_volume: f64,
+    /// Aggressive sell volume.
     pub sell_volume: f64,
 }
 
@@ -54,7 +59,11 @@ pub enum CandleUpdate {
     Updated,
     /// An interval boundary was crossed: the prior candle closed (returned here)
     /// and a new forming candle opened.
-    Rolled { closed: Candle },
+    /// An interval boundary was crossed: the prior candle closed (returned here) and a new one opened.
+    Rolled {
+        /// The candle that just closed.
+        closed: Candle,
+    },
 }
 
 /// Longest run of quiet intervals [`CandleBuilder`] fills with flat candles. A

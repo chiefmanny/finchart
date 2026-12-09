@@ -17,7 +17,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use backend_terminal::ColorMode;
+use finchart_terminal::ColorMode;
 
 use crate::bench::snapshot as chart_snapshot;
 use crate::cli::parse_time;

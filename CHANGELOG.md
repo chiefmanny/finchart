@@ -8,11 +8,39 @@ may change the library API and command-line flags.
 
 ### Added
 
+- **Library crates ready for crates.io** (not yet published): `finchart-market`,
+  `finchart-render`, `finchart-terminal` and the new `finchart-ratatui`, each with
+  metadata, a README and documented, doctested public items.
+- **`finchart-ratatui`**: `ChartWidget`, the chart as a ratatui widget with a
+  `Theme`, plus `examples/basic.rs`.
+- **`render_cells`**: the frame as a public `CellGrid` of glyphs and semantic
+  colors (`CellColor::Up/Down/Note/Default`) for hosts that draw cells themselves.
+- **Configurable price precision**: `ChartOptions.price_decimals` and
+  `decimals_for_tick`. `finchart replay --tick 0.00001`, the live view, the web
+  demo and the gRPC adapter print prices to the tick's precision.
+- **Range index**: `CandleSeries::range_summary` and `index_bytes`. A zoomed-out
+  frame costs about the same at 1,000,000 candles as at 10,000 (12.8 µs vs
+  1,833 µs scanned), and `finchart bench` shows both.
+- **Seek checkpoints**: `market_core`'s new `Timeline` and
+  `ChartState::checkpoint`/`restore`. Seeking back in `finchart replay` and the web
+  demo restores a checkpoint instead of refolding the session (1,000,000 events:
+  0.24 ms vs 21.8 ms); `finchart bench` prints the comparison.
+- `ChartOptions::new(w, h)` and `with_*` builders; `ScenarioKind::ALL`, `name` and
+  `from_name`; `OrderBook::tick_size` and `ChartState::tick_size`;
+  `CandleSeries::truncate`; `metrics.json` gains `index_bytes`.
+
 - `finchart record --trades N --drift D`: record a longer stretch of the synthetic
   feed, and choose its trend (`--drift 0` for a market without one). The defaults
   are unchanged.
 
 ### Changed
+
+- **Breaking (library):** the crates are renamed `finchart-market`,
+  `finchart-render` and `finchart-terminal` (import them as `finchart_market`, …).
+  `ChartOptions`, `Style`, `ColorMode`, `MarketEvent`, `ApplyResult` and
+  `ScenarioKind` are `#[non_exhaustive]`: build options with `ChartOptions::new`
+  and the `with_*` methods. `CulledView` has a new `source` field (set by `cull`).
+  `CellColor` is public with semantic names. Terminal output is unchanged.
 
 - The browser demo now looks like the README recordings:
   - Each candle gets its own bar. The window used to be fixed at 60 candles, which

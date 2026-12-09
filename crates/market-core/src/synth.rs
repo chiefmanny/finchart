@@ -160,7 +160,9 @@ impl Iterator for TickStream {
 /// Parameters for the deterministic synthetic depth generator [`DepthGen`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct DepthConfig {
+    /// Seed for the deterministic generator.
     pub seed: u64,
+    /// Price tick size of the generated book.
     pub tick_size: f64,
     /// Levels per side in a ladder.
     pub levels: usize,
@@ -185,6 +187,7 @@ pub struct DepthGen {
 }
 
 impl DepthGen {
+    /// A generator for `cfg`.
     pub fn new(cfg: DepthConfig) -> Self {
         Self {
             rng: SplitMix64::new(cfg.seed),
@@ -269,7 +272,9 @@ impl DepthGen {
 /// snapshot, or a batch of incremental level updates.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DepthDelta {
+    /// Replace the whole book.
     Snapshot(DepthSnapshot),
+    /// Apply these level changes.
     Updates(Vec<DepthUpdate>),
 }
 

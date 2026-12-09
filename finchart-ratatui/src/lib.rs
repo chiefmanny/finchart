@@ -1,16 +1,44 @@
-//! A [ratatui](https://ratatui.rs) widget for finchart.
+//! A [ratatui](https://ratatui.rs) widget for
+//! [finchart](https://github.com/chiefmanny/finchart).
 //!
 //! [`ChartWidget`] renders a finchart frame (candles or OHLC bars, volume, order
 //! flow delta, a Level 2 ladder, a liquidity heatmap) into any [`Rect`] of a
-//! ratatui [`Buffer`]. It is [`backend_terminal::render_cells`] copied cell by
+//! ratatui [`Buffer`]. It is [`finchart_terminal::render_cells`] copied cell by
 //! cell, with each cell's color role mapped through a [`Theme`].
+//!
+//! ```
+//! use finchart_market::{generate, GenConfig};
+//! use finchart_ratatui::ChartWidget;
+//! use finchart_render::{cull, Viewport};
+//! use finchart_terminal::ChartOptions;
+//! use ratatui_core::{buffer::Buffer, layout::Rect, widgets::Widget};
+//!
+//! let series = generate(&GenConfig {
+//!     seed: 1,
+//!     count: 1_000,
+//!     start_ts: 1_700_000_000,
+//!     interval_secs: 60,
+//!     start_price: 100.0,
+//!     volatility: 0.02,
+//!     drift: 0.0,
+//! });
+//! let view = cull(&series, &Viewport::tail(series.len(), 200));
+//! let area = Rect::new(0, 0, 80, 20);
+//! let mut buf = Buffer::empty(area);
+//! // In an app: frame.render_widget(ChartWidget::new(view).options(…), area);
+//! ChartWidget::new(view)
+//!     .options(ChartOptions::default().with_volume(true))
+//!     .render(area, &mut buf);
+//! ```
 
-use backend_terminal::{render_cells, CellColor, ChartOptions, Layout};
+#![warn(missing_docs)]
+
+use finchart_render::CulledView;
+use finchart_terminal::{render_cells, CellColor, ChartOptions, Layout};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
 use ratatui_core::style::Color;
 use ratatui_core::widgets::Widget;
-use render_core::CulledView;
 
 /// Maps finchart's color roles to ratatui colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +113,7 @@ impl<'a> ChartWidget<'a> {
     /// buffer (screen) coordinates, for mouse hit-testing and crosshairs. `None`
     /// when the area is too small for a plot.
     pub fn layout(&self, area: Rect) -> Option<Layout> {
-        let mut l = backend_terminal::layout(&self.view, &self.sized(area))?;
+        let mut l = finchart_terminal::layout(&self.view, &self.sized(area))?;
         let (x, y) = (area.x as usize, area.y as usize);
         l.plot_left += x;
         l.plot_top += y;
@@ -130,9 +158,9 @@ impl Widget for &ChartWidget<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use backend_terminal::{layout, Crosshair, DepthPanel, Style};
-    use market_core::{generate, CandleSeries, GenConfig};
-    use render_core::{cull, Viewport};
+    use finchart_market::{generate, CandleSeries, GenConfig};
+    use finchart_render::{cull, Viewport};
+    use finchart_terminal::{layout, Crosshair, DepthPanel, Style};
 
     fn series() -> CandleSeries {
         generate(&GenConfig {
@@ -266,3 +294,8 @@ mod tests {
         assert_eq!(buf, Buffer::empty(Rect::new(0, 0, 10, 10)));
     }
 }
+
+/// The README's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

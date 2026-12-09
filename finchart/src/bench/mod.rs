@@ -6,12 +6,12 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use backend_terminal::{render_chart, ChartOptions, ColorMode, Style};
-use market_core::{
+use finchart_market::{
     events as synth_events, generate, CandleSeries, ChartState, DepthConfig, EventConfig,
     GenConfig, LiveConfig, MarketEvent, Timeline,
 };
-use render_core::{cull, CulledView, Viewport};
+use finchart_render::{cull, CulledView, Viewport};
+use finchart_terminal::{render_chart, ChartOptions, ColorMode, Style};
 
 pub(crate) mod snapshot;
 
@@ -294,7 +294,7 @@ mod tests {
     fn seek_bench_rewinds_through_a_checkpoint() {
         let r = bench_seek(20_000);
         assert_eq!(r.events, 20_000);
-        assert!(r.reapplied <= market_core::DEFAULT_CHECKPOINT_SPACING);
+        assert!(r.reapplied <= finchart_market::DEFAULT_CHECKPOINT_SPACING);
         assert!(r.checkpoint > Duration::ZERO && r.refold > Duration::ZERO);
     }
 

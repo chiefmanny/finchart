@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind};
 
-use backend_terminal::ColorMode;
+use finchart_terminal::ColorMode;
 use replay::{Replay, ReplayConfig};
 
 use crate::term::{is_quit, Screen};

@@ -164,7 +164,7 @@ chart. Three frames are captured at fixed tick offsets around a candle boundary
 | `frame.before.plain.txt` | Forming candle just opened (narrow body/wick). |
 | `frame.mid.plain.txt` | Same candle half formed — wick has expanded. |
 | `frame.after.plain.txt` | The candle has closed; a new one just opened. |
-| `frame.mid.html` | The mid frame as a self-contained HTML page (shared `backend_terminal::html`). |
+| `frame.mid.html` | The mid frame as a self-contained HTML page (shared `finchart_terminal::html`). |
 | `metrics.json` | Replay stats + order flow + depth + heatmap: `history_candles`, `interval_secs`, `ticks_per_candle`, `total_ticks`, `frames`, `avg_update_us`, `render_us`, chart dims, `buy_volume`, `sell_volume`, `current_delta`, `cumulative_delta`, `best_bid`, `best_ask`, `spread`, `bid_depth_levels`, `ask_depth_levels`, `heatmap_time_buckets`, `heatmap_price_buckets`, `visible_heatmap_cells`, `max_liquidity`. |
 
 The frames render with the **delta panel** (price + volume + order-flow delta), a
@@ -300,8 +300,8 @@ cargo run -p examples-matching-engine -- --replay artifacts/feed/events.txt
 
 - [ ] **gRPC deps are confined.** The core crates pull in no gRPC/async stack:
       ```bash
-      cargo tree -p market-core -e normal | grep -Ei 'tonic|tokio|prost' || echo "market-core clean"
-      cargo tree -p backend-terminal -e normal | grep -Ei 'tonic|tokio|prost' || echo "backend-terminal clean"
+      cargo tree -p finchart-market -e normal | grep -Ei 'tonic|tokio|prost' || echo "market-core clean"
+      cargo tree -p finchart-terminal -e normal | grep -Ei 'tonic|tokio|prost' || echo "backend-terminal clean"
       ```
 - [ ] **Cross-crate replay.** A `finchart record` recording folds through the
       adapter into a fixed-dimension frame with a `source=replay` status line:
@@ -333,9 +333,9 @@ python3 -m http.server --directory web              # open http://localhost:8000
       candles, `zoom` shrinks the visible window, `reset` clears state.
 - [ ] **`wasm-bindgen` is confined.** The cores pull in no wasm stack:
       ```bash
-      cargo tree -p market-core -e normal | grep -i 'wasm' || echo "market-core clean"
-      cargo tree -p render-core -e normal | grep -i 'wasm' || echo "render-core clean"
-      cargo tree -p backend-terminal -e normal | grep -i 'wasm' || echo "backend-terminal clean"
+      cargo tree -p finchart-market -e normal | grep -i 'wasm' || echo "market-core clean"
+      cargo tree -p finchart-render -e normal | grep -i 'wasm' || echo "render-core clean"
+      cargo tree -p finchart-terminal -e normal | grep -i 'wasm' || echo "backend-terminal clean"
       ```
 - [ ] **WASM builds and renders.** `./web/build.sh` produces `web/pkg/*.wasm`; a
       `--target nodejs` smoke build folds `web/scenarios/baseline.txt` and renders a

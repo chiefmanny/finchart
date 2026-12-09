@@ -167,14 +167,17 @@ impl ChartState {
         self.builder.cumulative_delta()
     }
 
+    /// Best (highest) bid in the book.
     pub fn best_bid(&self) -> Option<f64> {
         self.book.best_bid()
     }
 
+    /// Best (lowest) ask in the book.
     pub fn best_ask(&self) -> Option<f64> {
         self.book.best_ask()
     }
 
+    /// Best ask minus best bid, when both sides have levels.
     pub fn spread(&self) -> Option<f64> {
         self.book.spread()
     }

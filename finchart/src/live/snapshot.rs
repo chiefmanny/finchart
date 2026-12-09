@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use backend_terminal::{html, ColorMode};
+use finchart_terminal::{html, ColorMode};
 
 use super::replay::{Replay, ReplayConfig};
 

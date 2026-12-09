@@ -11,12 +11,19 @@ use crate::CulledView;
 pub struct Bar {
     /// Timestamp of the first candle in the bucket.
     pub start_ts: i64,
+    /// First candle's open.
     pub open: f64,
+    /// Highest high in the bucket.
     pub high: f64,
+    /// Lowest low in the bucket.
     pub low: f64,
+    /// Last candle's close.
     pub close: f64,
+    /// Summed volume.
     pub volume: f64,
+    /// Summed aggressive buy volume.
     pub buy_volume: f64,
+    /// Summed aggressive sell volume.
     pub sell_volume: f64,
 }
 
@@ -88,7 +95,7 @@ pub fn aggregate(view: &CulledView, target_bars: usize) -> Vec<Bar> {
 mod tests {
     use super::*;
     use crate::{cull, Viewport};
-    use market_core::{generate, Candle, CandleSeries, GenConfig};
+    use finchart_market::{generate, Candle, CandleSeries, GenConfig};
 
     fn big(n: usize) -> CandleSeries {
         let mut s = generate(&GenConfig {

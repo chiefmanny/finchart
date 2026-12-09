@@ -59,8 +59,11 @@ impl ScenarioKind {
 /// Parameters for [`scenario`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScenarioConfig {
+    /// Which scenario to build.
     pub kind: ScenarioKind,
+    /// Seed for the deterministic jitter.
     pub seed: u64,
+    /// Price tick size of the book.
     pub tick_size: f64,
     /// Ladder levels per side.
     pub levels: usize,
@@ -74,15 +77,20 @@ pub struct ScenarioConfig {
     pub wall_size: f64,
     /// Offset (ticks from mid) where the wall / reload level sits (1..=levels).
     pub wall_offset: usize,
+    /// Time of the first step (epoch seconds).
     pub start_ts: i64,
 }
 
 /// One time bucket of a scenario: the book at that instant plus executed trades.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScenarioStep {
+    /// Step time (epoch seconds).
     pub ts: i64,
+    /// Mid price at this step.
     pub mid: f64,
+    /// The full book at this step.
     pub snapshot: DepthSnapshot,
+    /// Trades executed during this step.
     pub trades: Vec<Tick>,
 }
 

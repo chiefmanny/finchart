@@ -4,16 +4,16 @@
 
 use std::iter::Peekable;
 
-use backend_terminal::{
-    decimals_for_tick, layout, render_chart, ChartOptions, ColorMode, DepthPanel, HeatmapView,
-    Layout, Style,
-};
 use crossterm::event::MouseEvent;
-use market_core::{
+use finchart_market::{
     events, generate, BookSide, Candle, ChartState, DepthConfig, EventConfig, EventSource, Flow,
     GenConfig, LiquidityHeatmap, LiveConfig, MarketEvent,
 };
-use render_core::{cull, Viewport};
+use finchart_render::{cull, Viewport};
+use finchart_terminal::{
+    decimals_for_tick, layout, render_chart, ChartOptions, ColorMode, DepthPanel, HeatmapView,
+    Layout, Style,
+};
 
 use super::Action;
 use crate::nav::{Navigator, ZOOM_IN, ZOOM_OUT};
@@ -393,7 +393,7 @@ impl Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use backend_terminal::ColorMode;
+    use finchart_terminal::ColorMode;
 
     fn cfg() -> ReplayConfig {
         ReplayConfig {

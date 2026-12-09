@@ -9,13 +9,13 @@
 
 use std::io;
 
-use backend_terminal::{ChartOptions, Style};
+use finchart_market::{generate, GenConfig};
 use finchart_ratatui::ChartWidget;
-use market_core::{generate, GenConfig};
+use finchart_render::{cull, Viewport};
+use finchart_terminal::{ChartOptions, Style};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::widgets::{Block, Paragraph};
-use render_core::{cull, Viewport};
 
 fn main() -> io::Result<()> {
     let series = generate(&GenConfig {

@@ -11,15 +11,15 @@
 
 use wasm_bindgen::prelude::*;
 
-use backend_terminal::{
-    decimals_for_tick, render_chart, Annotation, ChartOptions, ColorMode, DepthPanel, HeatmapView,
-    Style,
-};
-use market_core::{
+use finchart_market::{
     parse_event, parse_events, BookSide, CandleSeries, ChartState, MarketEvent, Timeline,
     DEFAULT_MAX_CHECKPOINTS,
 };
-use render_core::{cull, Viewport};
+use finchart_render::{cull, Viewport};
+use finchart_terminal::{
+    decimals_for_tick, render_chart, Annotation, ChartOptions, ColorMode, DepthPanel, HeatmapView,
+    Style,
+};
 
 /// Level 2 levels shown per side in the depth panel.
 const DEPTH_LEVELS: usize = 6;
@@ -210,7 +210,7 @@ impl WasmChart {
     /// classes and the host page's own theme drives them. Every non-escape character
     /// is HTML-escaped by the converter.
     pub fn render_html(&self, cols: usize, rows: usize) -> String {
-        backend_terminal::html::ansi_to_html(&self.render(cols, rows))
+        finchart_terminal::html::ansi_to_html(&self.render(cols, rows))
     }
 
     /// Scroll the manual viewport by `delta` candles (leaves follow mode).

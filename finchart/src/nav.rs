@@ -2,9 +2,9 @@
 //! the newest candles, or hold a viewport the user panned or zoomed to, plus the
 //! crosshair and mouse handling from [`Pointer`].
 
-use backend_terminal::Layout;
 use crossterm::event::MouseEvent;
-use render_core::Viewport;
+use finchart_render::Viewport;
+use finchart_terminal::Layout;
 
 use crate::pointer::{Nav, Pointer};
 pub use crate::pointer::{ZOOM_IN, ZOOM_OUT};
@@ -66,10 +66,10 @@ impl Navigator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use backend_terminal::{layout, ChartOptions};
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-    use market_core::{generate, CandleSeries, GenConfig};
-    use render_core::cull;
+    use finchart_market::{generate, CandleSeries, GenConfig};
+    use finchart_render::cull;
+    use finchart_terminal::{layout, ChartOptions};
 
     fn series(n: usize) -> CandleSeries {
         generate(&GenConfig {

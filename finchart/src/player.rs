@@ -13,11 +13,11 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, MouseEvent};
 
-use backend_terminal::{ColorMode, Layout};
-use market_core::{
+use finchart_market::{
     parse_events, CandleSeries, ChartState, MarketEvent, Timeline, DEFAULT_MAX_CHECKPOINTS,
 };
-use render_core::Viewport;
+use finchart_render::Viewport;
+use finchart_terminal::{ColorMode, Layout};
 
 use crate::frame::{self, Frame};
 use crate::nav::{Navigator, ZOOM_IN, ZOOM_OUT};
@@ -573,7 +573,7 @@ pub fn run(mut player: Player, mut follow: Option<Follow>) -> io::Result<()> {
 mod tests {
     use super::*;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    use market_core::{
+    use finchart_market::{
         replay_events, CandleSeries, DepthLevel, DepthSnapshot, MarketEvent, Side, Tick,
     };
 
@@ -620,9 +620,9 @@ mod tests {
     }
 
     /// The state a fresh fold reaches after `secs` seconds of the session.
-    fn folded_to(secs: i64) -> market_core::ChartState {
+    fn folded_to(secs: i64) -> finchart_market::ChartState {
         let s = settings();
-        let mut state = market_core::ChartState::from_history(
+        let mut state = finchart_market::ChartState::from_history(
             CandleSeries::new(),
             s.interval_secs,
             s.tick_size,

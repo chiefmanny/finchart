@@ -7,7 +7,9 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use market_core::{events, serialize_events, DepthConfig, EventConfig, LiveConfig, MarketEvent};
+use finchart_market::{
+    events, serialize_events, DepthConfig, EventConfig, LiveConfig, MarketEvent,
+};
 
 const TICK_SIZE: f64 = 0.05;
 const INTERVAL: i64 = 60;
@@ -87,7 +89,7 @@ pub(crate) fn record(path: &Path, trades: usize, drift: Option<f64>) -> io::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use market_core::{parse_events, replay_events, CandleSeries, ChartState};
+    use finchart_market::{parse_events, replay_events, CandleSeries, ChartState};
 
     use crate::player::Player;
 
@@ -171,10 +173,13 @@ mod tests {
     #[test]
     fn collect_events_starts_with_seed_and_covers_requested_trades() {
         let evs = collect_events(&feed_config(), 50);
-        assert!(matches!(evs[0], market_core::MarketEvent::DepthSnapshot(_)));
+        assert!(matches!(
+            evs[0],
+            finchart_market::MarketEvent::DepthSnapshot(_)
+        ));
         let trades = evs
             .iter()
-            .filter(|e| matches!(e, market_core::MarketEvent::Trade(_)))
+            .filter(|e| matches!(e, finchart_market::MarketEvent::Trade(_)))
             .count();
         assert_eq!(trades, 50);
     }

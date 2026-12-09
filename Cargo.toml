@@ -18,10 +18,12 @@ rust-version = "1.96"
 repository = "https://github.com/chiefmanny/finchart"
 homepage = "https://chiefmanny.github.io/finchart/"
 
+# The library crates, by their published names (their directories keep the short
+# names). The version lets `cargo publish` resolve them from crates.io.
 [workspace.dependencies]
-market-core = { path = "crates/market-core" }
-render-core = { path = "crates/render-core" }
-backend-terminal = { path = "crates/backend-terminal" }
+finchart-market = { path = "crates/market-core", version = "0.1.0" }
+finchart-render = { path = "crates/render-core", version = "0.1.0" }
+finchart-terminal = { path = "crates/backend-terminal", version = "0.1.0" }
 
 # Release/bench builds: optimize hard so benchmark numbers are meaningful.
 [profile.release]
