@@ -57,18 +57,13 @@ fn options(state: &ChartState, view: &CulledView, frame: &Frame) -> ChartOptions
         spread: state.spread(),
     };
 
-    ChartOptions {
-        width: frame.width,
-        height: frame.height,
-        color: frame.color,
-        style: Style::OhlcBars,
-        show_volume: true,
-        show_delta: true,
-        depth: Some(depth),
-        heatmap,
-        trades: None,
-        annotations: Vec::new(),
-        crosshair: frame.crosshair,
-        title: frame.title.to_string(),
-    }
+    ChartOptions::new(frame.width, frame.height)
+        .with_color(frame.color)
+        .with_style(Style::OhlcBars)
+        .with_volume(true)
+        .with_delta(true)
+        .with_depth(Some(depth))
+        .with_heatmap(heatmap)
+        .with_crosshair(frame.crosshair)
+        .with_title(frame.title)
 }

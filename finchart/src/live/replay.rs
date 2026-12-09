@@ -245,20 +245,15 @@ impl Replay {
     }
 
     fn options(&self, width: usize, height: usize, color: ColorMode, title: &str) -> ChartOptions {
-        ChartOptions {
-            width,
-            height,
-            color,
-            style: Style::OhlcBars,
-            show_volume: true,
-            show_delta: true,
-            depth: Some(self.depth_panel()),
-            heatmap: self.show_heatmap.then(|| self.heatmap_view()),
-            trades: None,
-            annotations: Vec::new(),
-            crosshair: self.nav.pointer.crosshair,
-            title: title.to_string(),
-        }
+        ChartOptions::new(width, height)
+            .with_color(color)
+            .with_style(Style::OhlcBars)
+            .with_volume(true)
+            .with_delta(true)
+            .with_depth(Some(self.depth_panel()))
+            .with_heatmap(self.show_heatmap.then(|| self.heatmap_view()))
+            .with_crosshair(self.nav.pointer.crosshair)
+            .with_title(title)
     }
 
     pub fn best_bid(&self) -> Option<f64> {

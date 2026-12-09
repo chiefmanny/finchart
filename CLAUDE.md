@@ -19,15 +19,18 @@ market-structure scenarios, and executed-trade markers), **Feed Adapter V1**
 (a source-agnostic `MarketEvent` ingestion boundary + `ChartState` sink, a
 synthetic event source, and deterministic event record/replay), **Matching
 Engine Adapter V1** (an isolated `examples-matching-engine` gRPC adapter that
-translates the external matching engine's streams into `MarketEvent`s), and
+translates the external matching engine's streams into `MarketEvent`s),
 **Web Showcase V1** (the engine compiled to WebAssembly via the `finchart-web`
 crate, replaying recorded scenarios in a browser xterm.js terminal — the `web/`
-static front-end). See
+static front-end), and **Library Readiness V1** (a stable `ChartOptions` API,
+configurable price precision, a public cell grid + `finchart-ratatui` widget, a
+range index for zoomed-out frames, replay seek checkpoints, crates.io prep). See
 `docs/mvp.md`, `docs/mvp-implementation-plan.md`,
 `docs/terminal-renderer-v2-plan.md`, `docs/live-replay-plan.md`,
 `docs/order-flow-v1-plan.md`, `docs/depth-v1-plan.md`, `docs/heatmap-v1-plan.md`,
 `docs/heatmap-v1.1-plan.md`, `docs/feed-adapter-v1-plan.md`,
-`docs/matching-engine-adapter-v1-plan.md`, and `docs/web-showcase-v1-plan.md`.
+`docs/matching-engine-adapter-v1-plan.md`, `docs/web-showcase-v1-plan.md`, and
+`docs/library-readiness-v1-plan.md`.
 
 The broader vision (trades, order-book depth, footprint/heatmap, Canvas/WebGPU
 backends, live feeds) is described in `README.md` / `docs/research.md` but is

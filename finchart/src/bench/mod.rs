@@ -41,20 +41,11 @@ fn demo_chart(width: usize, height: usize, color: ColorMode) -> String {
     let view = cull(&series, &demo_viewport(series.len()));
     render_chart(
         &view,
-        &ChartOptions {
-            width,
-            height,
-            color,
-            style: Style::OhlcBars,
-            show_volume: true,
-            show_delta: false,
-            depth: None,
-            heatmap: None,
-            trades: None,
-            annotations: Vec::new(),
-            crosshair: None,
-            title: "finchart · SYNTH".to_string(),
-        },
+        &ChartOptions::new(width, height)
+            .with_color(color)
+            .with_style(Style::OhlcBars)
+            .with_volume(true)
+            .with_title("finchart · SYNTH"),
     )
 }
 
@@ -105,20 +96,9 @@ fn bench_one(size: usize, gen_reps: usize, hot_reps: usize) -> BenchResult {
     let view = cull(&series, &vp);
 
     // Render: time rasterizing the visible window to text.
-    let render_opts = ChartOptions {
-        width: RENDER_W,
-        height: RENDER_H,
-        color: ColorMode::Plain,
-        style: Style::OhlcBars,
-        show_volume: false,
-        show_delta: false,
-        depth: None,
-        heatmap: None,
-        trades: None,
-        annotations: Vec::new(),
-        crosshair: None,
-        title: String::new(),
-    };
+    let render_opts = ChartOptions::new(RENDER_W, RENDER_H)
+        .with_color(ColorMode::Plain)
+        .with_style(Style::OhlcBars);
     let mut render_total = Duration::ZERO;
     for _ in 0..hot_reps.max(1) {
         let t = Instant::now();

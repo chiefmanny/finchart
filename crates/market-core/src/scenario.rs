@@ -11,6 +11,7 @@ use crate::rng::SplitMix64;
 
 /// A market-structure scenario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ScenarioKind {
     /// A large persistent ask wall above the mid.
     StaticAskWall,
@@ -24,6 +25,35 @@ pub enum ScenarioKind {
     SweepAsk,
     /// A bid level repeatedly drained and refilled (iceberg-like; sell trades).
     BidReload,
+}
+
+impl ScenarioKind {
+    /// Every scenario, in display order.
+    pub const ALL: [ScenarioKind; 6] = [
+        ScenarioKind::StaticAskWall,
+        ScenarioKind::StaticBidWall,
+        ScenarioKind::AskWallPulled,
+        ScenarioKind::BidWallPulled,
+        ScenarioKind::SweepAsk,
+        ScenarioKind::BidReload,
+    ];
+
+    /// The short name used on the command line (`sweep`, `ask-wall`, …).
+    pub fn name(self) -> &'static str {
+        match self {
+            ScenarioKind::StaticAskWall => "ask-wall",
+            ScenarioKind::StaticBidWall => "bid-wall",
+            ScenarioKind::AskWallPulled => "ask-wall-pulled",
+            ScenarioKind::BidWallPulled => "bid-wall-pulled",
+            ScenarioKind::SweepAsk => "sweep",
+            ScenarioKind::BidReload => "bid-reload",
+        }
+    }
+
+    /// The scenario with this [`name`](Self::name), if any.
+    pub fn from_name(name: &str) -> Option<ScenarioKind> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
 }
 
 /// Parameters for [`scenario`].
@@ -158,6 +188,17 @@ fn set_wall(side: &mut [DepthLevel], offset: usize, size: f64) {
 mod tests {
     use super::*;
     use crate::live::Side;
+
+    #[test]
+    fn every_kind_round_trips_through_its_name() {
+        assert_eq!(ScenarioKind::ALL.len(), 6);
+        for kind in ScenarioKind::ALL {
+            assert_eq!(ScenarioKind::from_name(kind.name()), Some(kind));
+        }
+        assert_eq!(ScenarioKind::SweepAsk.name(), "sweep");
+        assert_eq!(ScenarioKind::StaticAskWall.name(), "ask-wall");
+        assert_eq!(ScenarioKind::from_name("bogus"), None);
+    }
 
     fn cfg(kind: ScenarioKind) -> ScenarioConfig {
         ScenarioConfig {

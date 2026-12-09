@@ -48,20 +48,11 @@ fn snapshot_viewport() -> Viewport {
 
 /// Fixed snapshot chart options for a given style and color mode.
 fn snapshot_opts(style: Style, color: ColorMode) -> ChartOptions {
-    ChartOptions {
-        width: CHART_WIDTH,
-        height: CHART_HEIGHT,
-        color,
-        style,
-        show_volume: true,
-        show_delta: false,
-        depth: None,
-        heatmap: None,
-        trades: None,
-        annotations: Vec::new(),
-        crosshair: None,
-        title: "finchart · SYNTH".to_string(),
-    }
+    ChartOptions::new(CHART_WIDTH, CHART_HEIGHT)
+        .with_color(color)
+        .with_style(style)
+        .with_volume(true)
+        .with_title("finchart · SYNTH")
 }
 
 /// Render the fixed snapshot chart in the given style and color mode.

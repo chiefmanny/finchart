@@ -19,6 +19,7 @@ pub(crate) const DOJI: char = '─'; // zero-height body
 
 /// Whether to emit ANSI color escapes for candle direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ColorMode {
     /// No escape codes; direction is conveyed by the body glyph alone.
     #[default]
@@ -90,6 +91,7 @@ fn blank(width: usize, height: usize) -> String {
 
 /// Candle rendering style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Style {
     /// Classic OHLC bar: vertical high-low line with left (open) / right (close)
     /// ticks. The cleaner default at terminal density.
@@ -199,7 +201,22 @@ pub struct Crosshair {
 }
 
 /// Options for [`render_chart`].
+///
+/// Marked `#[non_exhaustive]` so new options are not breaking changes: build it
+/// with [`ChartOptions::new`] and the `with_*` methods (or assign the public
+/// fields of a `new`/`default` value).
+///
+/// ```
+/// use backend_terminal::{ChartOptions, ColorMode, Style};
+/// let opts = ChartOptions::new(120, 30)
+///     .with_color(ColorMode::Ansi)
+///     .with_style(Style::Candles)
+///     .with_volume(true)
+///     .with_title("BTCUSD · 1m");
+/// assert_eq!(opts.width, 120);
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ChartOptions {
     pub width: usize,
     pub height: usize,
@@ -222,6 +239,78 @@ pub struct ChartOptions {
     pub crosshair: Option<Crosshair>,
     /// Status-line prefix label (e.g. `finchart · SYNTH`); may be empty.
     pub title: String,
+}
+
+impl ChartOptions {
+    /// Default options (plain OHLC bars, no panels or overlays) at `width × height`
+    /// terminal cells.
+    pub fn new(width: usize, height: usize) -> Self {
+        Self {
+            width,
+            height,
+            ..Self::default()
+        }
+    }
+
+    /// Plain text or ANSI color.
+    pub fn with_color(mut self, color: ColorMode) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// OHLC bars or block candles.
+    pub fn with_style(mut self, style: Style) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Show the volume panel below the price plot.
+    pub fn with_volume(mut self, show: bool) -> Self {
+        self.show_volume = show;
+        self
+    }
+
+    /// Show the order-flow delta panel (buy − sell per bar).
+    pub fn with_delta(mut self, show: bool) -> Self {
+        self.show_delta = show;
+        self
+    }
+
+    /// Draw a Level 2 depth ladder on the right.
+    pub fn with_depth(mut self, depth: Option<DepthPanel>) -> Self {
+        self.depth = depth;
+        self
+    }
+
+    /// Draw a liquidity heatmap behind the bars.
+    pub fn with_heatmap(mut self, heatmap: Option<HeatmapView>) -> Self {
+        self.heatmap = heatmap;
+        self
+    }
+
+    /// Overlay executed-trade markers.
+    pub fn with_trades(mut self, trades: Option<TradeMarkers>) -> Self {
+        self.trades = trades;
+        self
+    }
+
+    /// Labelled moments drawn into the price plot.
+    pub fn with_annotations(mut self, annotations: Vec<Annotation>) -> Self {
+        self.annotations = annotations;
+        self
+    }
+
+    /// A crosshair at a screen cell.
+    pub fn with_crosshair(mut self, crosshair: Option<Crosshair>) -> Self {
+        self.crosshair = crosshair;
+        self
+    }
+
+    /// The status-line label.
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
 }
 
 impl Default for ChartOptions {
@@ -1116,6 +1205,45 @@ mod tests {
             buy_volume: 0.0,
             sell_volume: 0.0,
         }
+    }
+
+    // --- ChartOptions construction --------------------------------------------
+
+    #[test]
+    fn options_new_is_default_with_a_size() {
+        let o = ChartOptions::new(80, 24);
+        assert_eq!((o.width, o.height), (80, 24));
+        let d = ChartOptions::default();
+        assert_eq!(o.style, d.style);
+        assert_eq!(o.color, d.color);
+        assert!(!o.show_volume && !o.show_delta);
+        assert!(o.depth.is_none() && o.heatmap.is_none() && o.trades.is_none());
+        assert!(o.annotations.is_empty() && o.crosshair.is_none() && o.title.is_empty());
+    }
+
+    #[test]
+    fn options_builders_set_each_field() {
+        let o = ChartOptions::new(80, 24)
+            .with_color(ColorMode::Ansi)
+            .with_style(Style::Candles)
+            .with_volume(true)
+            .with_delta(true)
+            .with_depth(Some(DepthPanel::default()))
+            .with_heatmap(Some(HeatmapView::default()))
+            .with_trades(Some(TradeMarkers::default()))
+            .with_annotations(vec![Annotation {
+                ts: 5,
+                label: "x".into(),
+            }])
+            .with_crosshair(Some(Crosshair { col: 3, row: None }))
+            .with_title("t");
+        assert_eq!(o.color, ColorMode::Ansi);
+        assert_eq!(o.style, Style::Candles);
+        assert!(o.show_volume && o.show_delta);
+        assert!(o.depth.is_some() && o.heatmap.is_some() && o.trades.is_some());
+        assert_eq!(o.annotations.len(), 1);
+        assert_eq!(o.crosshair, Some(Crosshair { col: 3, row: None }));
+        assert_eq!(o.title, "t");
     }
 
     // --- bar cell-placement primitives ---------------------------------------

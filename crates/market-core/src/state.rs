@@ -22,6 +22,7 @@ pub fn replay_events(state: &mut ChartState, events: &[MarketEvent]) {
 
 /// What an [`ChartState::apply`] call did.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum ApplyResult {
     /// A trade folded into the forming candle.
     Trade(CandleUpdate),

@@ -147,20 +147,12 @@ impl App {
     }
 
     fn options(&self, cols: usize, rows: usize) -> ChartOptions {
-        ChartOptions {
-            width: cols,
-            height: rows,
-            color: ColorMode::Ansi,
-            style: Style::OhlcBars,
-            show_volume: true,
-            show_delta: false,
-            depth: None,
-            heatmap: None,
-            trades: None,
-            annotations: Vec::new(),
-            crosshair: self.pointer.crosshair,
-            title: "finchart · h/l pan · k/j zoom · c crosshair · r reset · q quit".to_string(),
-        }
+        ChartOptions::new(cols, rows)
+            .with_color(ColorMode::Ansi)
+            .with_style(Style::OhlcBars)
+            .with_volume(true)
+            .with_crosshair(self.pointer.crosshair)
+            .with_title("finchart · h/l pan · k/j zoom · c crosshair · r reset · q quit")
     }
 }
 

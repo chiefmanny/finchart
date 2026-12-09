@@ -60,20 +60,14 @@ pub fn render_state(
 
     render_chart(
         &view,
-        &ChartOptions {
-            width: cfg.width,
-            height: cfg.height,
-            color,
-            style: Style::OhlcBars,
-            show_volume: true,
-            show_delta: true,
-            depth: Some(depth),
-            heatmap,
-            trades: None,
-            annotations: Vec::new(),
-            crosshair: None,
-            title: title.to_string(),
-        },
+        &ChartOptions::new(cfg.width, cfg.height)
+            .with_color(color)
+            .with_style(Style::OhlcBars)
+            .with_volume(true)
+            .with_delta(true)
+            .with_depth(Some(depth))
+            .with_heatmap(heatmap)
+            .with_title(title),
     )
 }
 

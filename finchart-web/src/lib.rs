@@ -356,24 +356,19 @@ impl WasmChart {
 
         render_chart(
             &view,
-            &ChartOptions {
-                width: cols,
-                height: rows,
-                color,
-                style: if self.dense_bars {
+            &ChartOptions::new(cols, rows)
+                .with_color(color)
+                .with_style(if self.dense_bars {
                     Style::Candles
                 } else {
                     Style::OhlcBars
-                },
-                show_volume: true,
-                show_delta: true,
-                depth: Some(depth),
-                heatmap,
-                trades: None,
-                annotations: self.annotations.clone(),
-                crosshair: None,
-                title: self.status_line(),
-            },
+                })
+                .with_volume(true)
+                .with_delta(true)
+                .with_depth(Some(depth))
+                .with_heatmap(heatmap)
+                .with_annotations(self.annotations.clone())
+                .with_title(self.status_line()),
         )
     }
 

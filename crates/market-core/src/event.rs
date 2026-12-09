@@ -10,6 +10,7 @@ use crate::live::{Side, Tick};
 
 /// A single neutral market event.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum MarketEvent {
     /// An executed trade.
     Trade(Tick),
