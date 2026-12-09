@@ -1,7 +1,7 @@
 //! Candle rasterization and full-chart composition (plot grid + price gutter +
 //! time axis). Plain (uncolored) output; ANSI color is layered on in a later step.
 
-use crate::grid::{CellColor, Grid};
+use crate::grid::{CellColor, CellGrid};
 use crate::timefmt::{format_utc, format_utc_secs};
 use market_core::{BookSide, LiquidityHeatmap};
 use render_core::{aggregate, Bar, CulledView, PriceScale};
@@ -28,11 +28,6 @@ pub enum ColorMode {
     Ansi,
 }
 
-const ANSI_GREEN: &str = "\u{1b}[32m";
-const ANSI_RED: &str = "\u{1b}[31m";
-const ANSI_RESET: &str = "\u{1b}[0m";
-const ANSI_NOTE: &str = "\u{1b}[33m";
-
 /// Decimal places for prices unless [`ChartOptions::price_decimals`] says otherwise.
 const DEFAULT_PRICE_DECIMALS: usize = 2;
 
@@ -58,54 +53,6 @@ pub fn decimals_for_tick(tick: f64) -> usize {
         scaled *= 10.0;
     }
     MAX
-}
-
-/// Append plot row `r` to `out`. In `Ansi` mode, runs of same-colored cells are
-/// wrapped in escape codes (reset on color change and at end of row); in `Plain`
-/// mode the raw glyphs are written.
-fn push_plot_row(out: &mut String, grid: &Grid, r: usize, color: ColorMode) {
-    if color == ColorMode::Plain {
-        for c in 0..grid.cols() {
-            out.push(grid.get(c, r));
-        }
-        return;
-    }
-
-    let mut current = CellColor::Default;
-    for c in 0..grid.cols() {
-        let cell_color = grid.get_color(c, r);
-        if cell_color != current {
-            if current != CellColor::Default {
-                out.push_str(ANSI_RESET);
-            }
-            out.push_str(ansi_code(cell_color));
-            current = cell_color;
-        }
-        out.push(grid.get(c, r));
-    }
-    if current != CellColor::Default {
-        out.push_str(ANSI_RESET);
-    }
-}
-
-fn ansi_code(color: CellColor) -> &'static str {
-    match color {
-        CellColor::Green => ANSI_GREEN,
-        CellColor::Red => ANSI_RED,
-        CellColor::Note => ANSI_NOTE,
-        CellColor::Default => "",
-    }
-}
-
-fn blank(width: usize, height: usize) -> String {
-    let mut out = String::with_capacity(height * (width + 1));
-    for r in 0..height {
-        out.extend(std::iter::repeat_n(' ', width));
-        if r + 1 < height {
-            out.push('\n');
-        }
-    }
-    out
 }
 
 // --- render_chart (V2): laid-out, LOD-aware chart -----------------------------
@@ -366,14 +313,24 @@ impl Default for ChartOptions {
 
 /// Render a laid-out candlestick chart: a status/title line, a left price gutter,
 /// the OHLC/candle plot (display-resolution LOD via [`aggregate`]), and a bottom
-/// time axis. Always returns exactly `height` lines, each `width` visible chars.
+/// time axis. Always returns exactly `height` lines, each `width` visible chars
+/// (nothing when either is 0). It is [`render_cells`] serialized per
+/// [`ChartOptions::color`].
 pub fn render_chart(view: &CulledView, opts: &ChartOptions) -> String {
+    grid_to_string(&render_cells(view, opts), opts.color)
+}
+
+/// Render the same frame as [`render_chart`] into a [`CellGrid`] of glyphs and
+/// color roles, for hosts that place and theme cells themselves (a ratatui
+/// widget, a GUI text view). `opts.color` is ignored: every cell carries its
+/// [`CellColor`]. The grid is `width × height`, or empty when either is 0.
+pub fn render_cells(view: &CulledView, opts: &ChartOptions) -> CellGrid {
     let (w, h) = (opts.width, opts.height);
     if w == 0 || h == 0 {
-        return String::new();
+        return CellGrid::new(0, 0);
     }
     let Some(g) = Geometry::new(view, opts) else {
-        return blank(w, h);
+        return CellGrid::new(w, h);
     };
     let Geometry {
         depth_cols,
@@ -401,7 +358,7 @@ pub fn render_chart(view: &CulledView, opts: &ChartOptions) -> String {
     let lbl_min = price_label(price_min, dp);
 
     let ps = g.scale();
-    let mut grid = Grid::new(w, h);
+    let mut grid = CellGrid::new(w, h);
 
     // Overlays are placed in time: each lands in the bar whose span contains it.
     let span = BarSpans::new(view, bars, gutter, cell, plot_cols);
@@ -528,7 +485,7 @@ pub fn render_chart(view: &CulledView, opts: &ChartOptions) -> String {
     put_text(&mut grid, 0, title_row, &status);
     draw_time_axis(&mut grid, bars, axis_row, gutter, chart_width);
 
-    grid_to_string(&grid, opts.color)
+    grid
 }
 
 /// The number of bars [`render_chart`] will draw for `view` under `opts` (after
@@ -736,15 +693,21 @@ fn gutter_for(price_min: f64, price_max: f64, dp: usize) -> usize {
 
 fn dir_color(open: f64, close: f64) -> CellColor {
     if close > open {
-        CellColor::Green
+        CellColor::Up
     } else if close < open {
-        CellColor::Red
+        CellColor::Down
     } else {
         CellColor::Default
     }
 }
 
-fn draw_ohlc_bar(grid: &mut Grid, bar: &Bar, base_col: usize, plot_top: usize, ps: &PriceScale) {
+fn draw_ohlc_bar(
+    grid: &mut CellGrid,
+    bar: &Bar,
+    base_col: usize,
+    plot_top: usize,
+    ps: &PriceScale,
+) {
     let color = dir_color(bar.open, bar.close);
     let high_row = plot_top + ps.price_to_row(bar.high).max(0) as usize;
     let low_row = plot_top + ps.price_to_row(bar.low).max(0) as usize;
@@ -758,7 +721,13 @@ fn draw_ohlc_bar(grid: &mut Grid, bar: &Bar, base_col: usize, plot_top: usize, p
     grid.set_styled(base_col + 2, close_row, CLOSE_TICK, color);
 }
 
-fn draw_candle_bar(grid: &mut Grid, bar: &Bar, base_col: usize, plot_top: usize, ps: &PriceScale) {
+fn draw_candle_bar(
+    grid: &mut CellGrid,
+    bar: &Bar,
+    base_col: usize,
+    plot_top: usize,
+    ps: &PriceScale,
+) {
     let color = dir_color(bar.open, bar.close);
     let high_row = plot_top + ps.price_to_row(bar.high).max(0) as usize;
     let low_row = plot_top + ps.price_to_row(bar.low).max(0) as usize;
@@ -783,7 +752,7 @@ fn draw_candle_bar(grid: &mut Grid, bar: &Bar, base_col: usize, plot_top: usize,
 /// bottom with height proportional to `volume / max_volume`, colored by bar
 /// direction. The max-volume value is labeled in the gutter at the top row.
 fn draw_volume_panel(
-    grid: &mut Grid,
+    grid: &mut CellGrid,
     bars: &[Bar],
     vol_top: usize,
     vol_rows: usize,
@@ -816,7 +785,7 @@ fn draw_volume_panel(
 /// Heights scale to the largest |delta| in view. A `─` baseline marks zero, with
 /// the max-|delta| value labeled at the top and `0` at the baseline.
 fn draw_delta_panel(
-    grid: &mut Grid,
+    grid: &mut CellGrid,
     bars: &[Bar],
     delta_top: usize,
     delta_rows: usize,
@@ -843,12 +812,12 @@ fn draw_delta_panel(
             if d > 0.0 && up_rows > 0 {
                 let height = ((frac * up_rows as f64).round() as usize).clamp(1, up_rows);
                 for r in 0..height {
-                    grid.set_styled(col, baseline - 1 - r, BULL, CellColor::Green);
+                    grid.set_styled(col, baseline - 1 - r, BULL, CellColor::Up);
                 }
             } else if d < 0.0 && down_rows > 0 {
                 let height = ((frac * down_rows as f64).round() as usize).clamp(1, down_rows);
                 for r in 0..height {
-                    grid.set_styled(col, baseline + 1 + r, BULL, CellColor::Red);
+                    grid.set_styled(col, baseline + 1 + r, BULL, CellColor::Down);
                 }
             }
         }
@@ -928,7 +897,7 @@ impl<'a> BarSpans<'a> {
 /// rather than saturate), and the dominant side colors it (green = bid, red = ask).
 /// Returns the averaged `[bid, ask]` liquidity per `(bar, row)` for the crosshair.
 fn draw_heatmap(
-    grid: &mut Grid,
+    grid: &mut CellGrid,
     heatmap: &HeatmapView,
     span: &BarSpans,
     plot_top: usize,
@@ -980,9 +949,9 @@ fn draw_heatmap(
                 continue;
             };
             let color = if bid >= ask {
-                CellColor::Green
+                CellColor::Up
             } else {
-                CellColor::Red
+                CellColor::Down
             };
             for k in 0..span.cell {
                 if let Some(col) = span.col(i, k) {
@@ -998,7 +967,7 @@ fn draw_heatmap(
 /// price row in the right-hand column of the bar containing it (the OHLC close-tick
 /// column, clear of the bar's high-low line).
 fn draw_trade_markers(
-    grid: &mut Grid,
+    grid: &mut CellGrid,
     trades: &TradeMarkers,
     span: &BarSpans,
     plot_top: usize,
@@ -1012,9 +981,9 @@ fn draw_trade_markers(
         let r = ps.price_to_row(m.price);
         if r >= 0 && (r as usize) < plot_rows {
             let (glyph, color) = if m.buy {
-                ('▲', CellColor::Green)
+                ('▲', CellColor::Up)
             } else {
-                ('▼', CellColor::Red)
+                ('▼', CellColor::Down)
             };
             grid.set_styled(col, plot_top + r as usize, glyph, color);
         }
@@ -1026,7 +995,7 @@ fn draw_trade_markers(
 /// each as `price size` with a mini size bar. Levels are clamped to the rows
 /// available in the `usable`-row band starting at `top`.
 fn draw_depth_panel(
-    grid: &mut Grid,
+    grid: &mut CellGrid,
     depth: &DepthPanel,
     left: usize,
     cols: usize,
@@ -1050,7 +1019,7 @@ fn draw_depth_panel(
         .fold(0.0_f64, f64::max);
 
     let mut row = top;
-    let put = |grid: &mut Grid, text: &str, color: CellColor, row: usize| {
+    let put = |grid: &mut CellGrid, text: &str, color: CellColor, row: usize| {
         for (i, ch) in text.chars().take(cols).enumerate() {
             grid.set_styled(left + i, row, ch, color);
         }
@@ -1063,7 +1032,7 @@ fn draw_depth_panel(
         put(
             grid,
             &fmt_depth_level(price, size, max_size, cols, dp, price_cols),
-            CellColor::Red,
+            CellColor::Down,
             row,
         );
         row += 1;
@@ -1081,7 +1050,7 @@ fn draw_depth_panel(
         put(
             grid,
             &fmt_depth_level(price, size, max_size, cols, dp, price_cols),
-            CellColor::Green,
+            CellColor::Up,
             row,
         );
         row += 1;
@@ -1140,7 +1109,7 @@ fn fmt_vol(v: f64) -> String {
 }
 
 /// Right-align `lbl` within the gutter (`gutter - 1` columns + separator).
-fn put_label(grid: &mut Grid, gutter: usize, row: usize, lbl: &str) {
+fn put_label(grid: &mut CellGrid, gutter: usize, row: usize, lbl: &str) {
     let start = (gutter - 1).saturating_sub(lbl.chars().count());
     put_text(grid, start, row, lbl);
 }
@@ -1160,7 +1129,7 @@ fn annotation_columns<'a>(span: &BarSpans, annotations: &'a [Annotation]) -> Vec
 /// Place each label beside its rule, flipping to the left side near the right
 /// edge, and dropping to a lower row when it would collide with an earlier label.
 fn draw_annotation_labels(
-    grid: &mut Grid,
+    grid: &mut CellGrid,
     marks: &[(usize, &str)],
     gutter: usize,
     chart_width: usize,
@@ -1193,13 +1162,13 @@ fn draw_annotation_labels(
 }
 
 /// Write `text` (terminal-default color) into `grid` starting at `(col, row)`.
-fn put_text(grid: &mut Grid, col: usize, row: usize, text: &str) {
+fn put_text(grid: &mut CellGrid, col: usize, row: usize, text: &str) {
     for (i, ch) in text.chars().enumerate() {
         grid.set_styled(col + i, row, ch, CellColor::Default);
     }
 }
 
-fn draw_time_axis(grid: &mut Grid, bars: &[Bar], row: usize, gutter: usize, width: usize) {
+fn draw_time_axis(grid: &mut CellGrid, bars: &[Bar], row: usize, gutter: usize, width: usize) {
     let Some(first) = bars.first() else {
         return;
     };
@@ -1248,15 +1217,11 @@ fn compose_status(
 }
 
 /// Emit the whole grid as a string (color-aware), rows joined by newlines.
-fn grid_to_string(grid: &Grid, color: ColorMode) -> String {
-    let mut out = String::new();
-    for r in 0..grid.rows() {
-        push_plot_row(&mut out, grid, r, color);
-        if r + 1 < grid.rows() {
-            out.push('\n');
-        }
+fn grid_to_string(grid: &CellGrid, color: ColorMode) -> String {
+    match color {
+        ColorMode::Plain => grid.to_plain(),
+        ColorMode::Ansi => grid.to_ansi(),
     }
-    out
 }
 
 #[cfg(test)]
@@ -1315,6 +1280,66 @@ mod tests {
         assert_eq!(o.annotations.len(), 1);
         assert_eq!(o.crosshair, Some(Crosshair { col: 3, row: None }));
         assert_eq!(o.title, "t");
+    }
+
+    // --- cell grid output --------------------------------------------------------
+
+    #[test]
+    fn render_cells_serializes_to_exactly_render_chart() {
+        let s = gen(400);
+        let view = cull(&s, &Viewport::new(100, 400));
+        let depth = DepthPanel {
+            bids: vec![(99.0, 3.0), (98.5, 1.0)],
+            asks: vec![(101.0, 2.0)],
+            spread: Some(2.0),
+        };
+        let variants = [
+            opts(120, 30, Style::OhlcBars),
+            opts(80, 24, Style::Candles)
+                .with_volume(true)
+                .with_delta(true),
+            opts(120, 30, Style::OhlcBars).with_depth(Some(depth)),
+            opts(120, 30, Style::OhlcBars).with_crosshair(Some(Crosshair {
+                col: 40,
+                row: Some(5),
+            })),
+            opts(0, 10, Style::OhlcBars),
+            opts(10, 2, Style::OhlcBars),
+        ];
+        for o in variants {
+            let cells = render_cells(&view, &o);
+            let plain = o.clone().with_color(ColorMode::Plain);
+            let ansi = o.clone().with_color(ColorMode::Ansi);
+            assert_eq!(cells.to_plain(), render_chart(&view, &plain));
+            assert_eq!(cells.to_ansi(), render_chart(&view, &ansi));
+        }
+    }
+
+    #[test]
+    fn render_cells_carries_bar_direction_colors() {
+        let mut s = CandleSeries::new();
+        for (i, (o, c)) in [(100.0, 104.0), (104.0, 100.0)].into_iter().enumerate() {
+            s.push(market_core::Candle {
+                ts: i as i64 * 60,
+                open: o,
+                high: 105.0,
+                low: 99.0,
+                close: c,
+                volume: 1.0,
+            });
+        }
+        let view = cull(&s, &Viewport::full(s.len()));
+        let o = opts(40, 12, Style::OhlcBars);
+        let g = render_cells(&view, &o);
+        let l = layout(&view, &o).unwrap();
+        let color_at = |col| {
+            (l.plot_top..l.plot_top + l.plot_rows)
+                .filter_map(|r| g.get(col, r))
+                .find(|c| c.ch == WICK)
+                .map(|c| c.color)
+        };
+        assert_eq!(color_at(l.bar_centers[0]), Some(CellColor::Up));
+        assert_eq!(color_at(l.bar_centers[1]), Some(CellColor::Down));
     }
 
     // --- price precision ------------------------------------------------------
@@ -1444,44 +1469,44 @@ mod tests {
     #[test]
     fn candle_bar_up_draws_wick_and_filled_body() {
         let ps = PriceScale::new(0.0, 100.0, 5);
-        let mut g = Grid::new(1, 5);
+        let mut g = CellGrid::new(1, 5);
         // high=100->row0, close=75->row1, open=25->row3, low=0->row4.
         draw_candle_bar(&mut g, &bar(25.0, 100.0, 0.0, 75.0), 0, 0, &ps);
-        assert_eq!(g.get(0, 0), WICK);
-        assert_eq!(g.get(0, 1), BULL);
-        assert_eq!(g.get(0, 2), BULL);
-        assert_eq!(g.get(0, 3), BULL);
-        assert_eq!(g.get(0, 4), WICK);
+        assert_eq!(g.char_at(0, 0), WICK);
+        assert_eq!(g.char_at(0, 1), BULL);
+        assert_eq!(g.char_at(0, 2), BULL);
+        assert_eq!(g.char_at(0, 3), BULL);
+        assert_eq!(g.char_at(0, 4), WICK);
     }
 
     #[test]
     fn candle_bar_down_uses_bear_body() {
         let ps = PriceScale::new(0.0, 100.0, 5);
-        let mut g = Grid::new(1, 5);
+        let mut g = CellGrid::new(1, 5);
         draw_candle_bar(&mut g, &bar(75.0, 100.0, 0.0, 25.0), 0, 0, &ps);
-        assert_eq!(g.get(0, 2), BEAR);
+        assert_eq!(g.char_at(0, 2), BEAR);
     }
 
     #[test]
     fn candle_bar_zero_height_body_is_doji() {
         let ps = PriceScale::new(0.0, 100.0, 5);
-        let mut g = Grid::new(1, 5);
+        let mut g = CellGrid::new(1, 5);
         draw_candle_bar(&mut g, &bar(50.0, 100.0, 0.0, 50.0), 0, 0, &ps);
-        assert_eq!(g.get(0, 0), WICK);
-        assert_eq!(g.get(0, 2), DOJI);
-        assert_eq!(g.get(0, 4), WICK);
+        assert_eq!(g.char_at(0, 0), WICK);
+        assert_eq!(g.char_at(0, 2), DOJI);
+        assert_eq!(g.char_at(0, 4), WICK);
     }
 
     #[test]
     fn ohlc_bar_places_line_and_open_close_ticks() {
         let ps = PriceScale::new(0.0, 100.0, 5);
-        let mut g = Grid::new(3, 5);
+        let mut g = CellGrid::new(3, 5);
         // open=25->row3, close=75->row1; line at center col 1, ticks flank it.
         draw_ohlc_bar(&mut g, &bar(25.0, 100.0, 0.0, 75.0), 0, 0, &ps);
-        assert_eq!(g.get(1, 0), WICK); // high-low line (center col)
-        assert_eq!(g.get(1, 4), WICK);
-        assert_eq!(g.get(0, 3), OPEN_TICK); // left tick at open row
-        assert_eq!(g.get(2, 1), CLOSE_TICK); // right tick at close row
+        assert_eq!(g.char_at(1, 0), WICK); // high-low line (center col)
+        assert_eq!(g.char_at(1, 4), WICK);
+        assert_eq!(g.char_at(0, 3), OPEN_TICK); // left tick at open row
+        assert_eq!(g.char_at(2, 1), CLOSE_TICK); // right tick at close row
     }
 
     // --- render_chart (V2) ---------------------------------------------------
