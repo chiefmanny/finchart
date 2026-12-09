@@ -103,8 +103,9 @@ in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored pr
   the alternate screen and repaints in place (full clear only on resize);
   `frame::render` is the standard ChartState frame (plot + heatmap + volume +
   delta + ladder). `player::Player` is the `replay` core: a clock over the
-  recording's own timestamps that folds events up to it (seeking back refolds
-  from the start, so any second shows the exact state then), mpv-style keys,
+  recording's own timestamps that folds events up to it (seeking back restores
+  a `Timeline` checkpoint and folds forward, so any second shows the exact state
+  then), mpv-style keys,
   pan/zoom/follow; terminal-free and tested. `pointer::Pointer` is the shared
   crosshair + mouse state for `browse`/`replay` (`c` toggle, `,`/`.` step a bar,
   `Esc` hides it before quitting; hover = crosshair, wheel = zoom, drag = pan, with
@@ -262,7 +263,14 @@ in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored pr
   sizes the window like `player::follow_window` (`(cols − 26) / 3`, one candle per
   bar, no LOD); `set_heatmap` gates drawing (per-scenario default, `m`/button); the
   xterm theme is GitHub Dark (the tapes' theme); the status line mirrors
-  `Player::status` (speed, position, CVD). It plays sweep, crisis and
+  `Player::status` (speed, position, CVD). Both players sit on
+  `market_core::Timeline` (events + a `ChartState` folded to a time + seek
+  checkpoints): `seek(ts)` leaves exactly a fresh fold up to the first event
+  stamped after `ts`; seeking back restores the latest checkpoint whose prefix
+  max ts ≤ target (`ChartState::checkpoint`/`restore`: builder mark + book +
+  heatmap + trade ring, no candle copy — `CandleSeries::truncate` rewinds) and
+  folds forward. Checkpoints every N events (player/web: 250), capped (128;
+  thinned by doubling the spacing). It plays sweep, crisis and
   `synthetic.txt` (`record --trades 2400 --drift 0`); `baseline.txt` and
   `normal_market.txt` stay for golden tests. Pan/zoom/follow as before. **Recorded replay only — no backend, no
   live feed, no Canvas/WebGPU** (the terminal backend shown in a browser emulator).

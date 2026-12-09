@@ -63,6 +63,16 @@ pub enum CandleUpdate {
 /// candles.
 pub const MAX_GAP_FILL: i64 = 100_000;
 
+/// A [`CandleBuilder`] position: the series length, the last candle with its
+/// flow, and the clock.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BuilderMark {
+    len: usize,
+    last: Option<(Candle, f64, f64)>,
+    current_open_ts: i64,
+    forming: bool,
+}
+
 /// Folds ticks into a `CandleSeries`. The forming candle is the last element of
 /// the series, mutated in place via [`CandleSeries::update_last`].
 ///
@@ -104,6 +114,34 @@ impl CandleBuilder {
             current_open_ts: start_ts,
             forming: false,
         }
+    }
+
+    /// Where the builder is: enough to rewind it later with [`rewind`](Self::rewind).
+    pub(crate) fn mark(&self) -> BuilderMark {
+        let last = self.series.last().map(|c| {
+            let i = self.series.len() - 1;
+            (c, self.series.buy_volume()[i], self.series.sell_volume()[i])
+        });
+        BuilderMark {
+            len: self.series.len(),
+            last,
+            current_open_ts: self.current_open_ts,
+            forming: self.forming,
+        }
+    }
+
+    /// Rewind to `mark`, taken earlier from this builder. Valid because every
+    /// candle before the marked last one is final by the time it is marked: the
+    /// series is cut back to the marked length and the last candle (which may
+    /// have kept forming) put back as it was.
+    pub(crate) fn rewind(&mut self, mark: &BuilderMark) {
+        self.series.truncate(mark.len);
+        if let Some((c, buy, sell)) = mark.last {
+            self.series.update_last(c);
+            self.series.set_flow_last(buy, sell);
+        }
+        self.current_open_ts = mark.current_open_ts;
+        self.forming = mark.forming;
     }
 
     /// The closed candles plus the forming candle (as the last element).

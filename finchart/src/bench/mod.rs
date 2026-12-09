@@ -1,12 +1,16 @@
 //! `finchart bench`: a demo candlestick chart and the 10k/100k/1M
-//! generate/cull/render timing table. The `snapshot` submodule backs
+//! generate/cull/render timing table (plus zoomed-out and replay-seek rows). The
+//! `snapshot` submodule backs
 //! `finchart snapshot chart`.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use backend_terminal::{render_chart, ChartOptions, ColorMode, Style};
-use market_core::{generate, CandleSeries, GenConfig};
+use market_core::{
+    events as synth_events, generate, CandleSeries, ChartState, DepthConfig, EventConfig,
+    GenConfig, LiveConfig, MarketEvent, Timeline,
+};
 use render_core::{cull, CulledView, Viewport};
 
 pub(crate) mod snapshot;
@@ -177,6 +181,81 @@ fn print_bench_table() {
     }
 }
 
+/// One replay seek measurement over a synthetic session.
+struct SeekResult {
+    events: usize,
+    /// Seeking from the end back to the middle through the timeline's checkpoints.
+    checkpoint: Duration,
+    /// The same seek done the old way: a fresh state folded from the start.
+    refold: Duration,
+    /// Events the checkpointed seek re-applied.
+    reapplied: usize,
+}
+
+/// Fold a synthetic `events`-long session to its end, then time seeking back to
+/// its middle: through checkpoints vs refolding from the start.
+fn bench_seek(events: usize) -> SeekResult {
+    let cfg = EventConfig {
+        live: LiveConfig {
+            seed: 3,
+            start_ts: 1_700_000_000,
+            start_price: 100.0,
+            interval_secs: 1,
+            ticks_per_candle: 8,
+            volatility: 0.002,
+            drift: 0.0,
+            volume_per_tick: 5.0,
+        },
+        depth: DepthConfig {
+            seed: 4,
+            tick_size: 0.01,
+            levels: 10,
+            base_size: 50.0,
+            size_jitter: 0.5,
+            recenter_band: 0.5,
+            updates_per_step: 6,
+        },
+        depth_every: 4,
+    };
+    let evs: Vec<MarketEvent> = synth_events(&cfg).take(events).collect();
+    let fresh = || ChartState::from_history(CandleSeries::new(), 1, 0.01, Some(160), 64);
+    let (last, mid) = (evs[evs.len() - 1].ts(), evs[evs.len() / 2].ts());
+
+    let mut tl = Timeline::new(fresh(), evs.clone());
+    tl.seek(last);
+    let t = Instant::now();
+    tl.seek(mid);
+    let checkpoint = t.elapsed();
+    let reapplied = tl.last_seek_applied();
+
+    let t = Instant::now();
+    let mut st = fresh();
+    for ev in evs.iter().take_while(|e| e.ts() <= mid) {
+        st.apply(ev);
+    }
+    let refold = t.elapsed();
+    black_box(&st);
+
+    SeekResult {
+        events,
+        checkpoint,
+        refold,
+        reapplied,
+    }
+}
+
+fn print_seek_row() {
+    let r = bench_seek(1_000_000);
+    println!(
+        "\nreplay seek — {} events, end → middle: {:.3} ms via checkpoints \
+         ({} events re-applied) vs {:.3} ms refolding from the start",
+        fmt_count(r.events),
+        r.checkpoint.as_secs_f64() * 1e3,
+        fmt_count(r.reapplied),
+        r.refold.as_secs_f64() * 1e3,
+    );
+}
+
 /// Format an integer with thousands separators (e.g. `1000000` -> `1,000,000`).
 fn fmt_count(n: usize) -> String {
     let digits = n.to_string();
@@ -196,6 +275,7 @@ pub fn run() {
     println!("{}", demo_chart(120, 30, ColorMode::Ansi));
     println!();
     print_bench_table();
+    print_seek_row();
 }
 
 #[cfg(test)]
@@ -208,6 +288,14 @@ mod tests {
         assert_eq!(r.visible, VISIBLE);
         assert!(r.index_bytes > 0);
         assert!(r.zoomed > Duration::ZERO && r.zoomed_scan > Duration::ZERO);
+    }
+
+    #[test]
+    fn seek_bench_rewinds_through_a_checkpoint() {
+        let r = bench_seek(20_000);
+        assert_eq!(r.events, 20_000);
+        assert!(r.reapplied <= market_core::DEFAULT_CHECKPOINT_SPACING);
+        assert!(r.checkpoint > Duration::ZERO && r.refold > Duration::ZERO);
     }
 
     #[test]

@@ -14,6 +14,9 @@ mod scenario;
 mod state;
 mod summary;
 mod synth;
+mod timeline;
+#[cfg(test)]
+mod timeline_tests;
 
 pub use candle::{Candle, CandleSeries, RangeSummary};
 pub use depth::{BestBidAsk, BookSide, DepthLevel, DepthSnapshot, DepthUpdate, OrderBook};
@@ -21,8 +24,9 @@ pub use event::{parse_event, parse_events, serialize_event, serialize_events, Ma
 pub use heatmap::LiquidityHeatmap;
 pub use live::{CandleBuilder, CandleUpdate, Flow, Side, Tick, MAX_GAP_FILL};
 pub use scenario::{scenario, ScenarioConfig, ScenarioKind, ScenarioStep};
-pub use state::{replay_events, ApplyResult, ChartState};
+pub use state::{replay_events, ApplyResult, ChartState, Checkpoint};
 pub use synth::{
     events, generate, ticks, DepthConfig, DepthDelta, DepthGen, EventConfig, EventSource,
     GenConfig, LiveConfig, TickStream,
 };
+pub use timeline::{Timeline, DEFAULT_CHECKPOINT_SPACING, DEFAULT_MAX_CHECKPOINTS};

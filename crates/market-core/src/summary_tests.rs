@@ -139,3 +139,20 @@ fn the_index_is_small_next_to_the_columns() {
         s.column_bytes()
     );
 }
+
+#[test]
+fn truncate_keeps_a_prefix_with_a_consistent_index() {
+    let full = live_series(10_000, 13);
+    for len in [0, 1, 63, 64, 65, 4095, 4096, 4097, 8_200, 10_000, 12_000] {
+        let mut t = full.clone();
+        t.truncate(len);
+        let len = len.min(full.len());
+        let mut want = CandleSeries::new();
+        for i in 0..len {
+            want.push(full.get(i).unwrap());
+            want.add_flow_last(full.buy_volume()[i], full.sell_volume()[i]);
+        }
+        assert_eq!(t, want, "truncate({len})");
+        assert_matches(&t, 0, t.len());
+    }
+}

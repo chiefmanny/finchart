@@ -100,6 +100,30 @@ impl CandleSeries {
         self.sell_volume[i] += sell;
     }
 
+    /// Keep only the first `len` candles (no-op when `len >= self.len()`).
+    pub fn truncate(&mut self, len: usize) {
+        if len >= self.len() {
+            return;
+        }
+        self.ts.truncate(len);
+        self.open.truncate(len);
+        self.high.truncate(len);
+        self.low.truncate(len);
+        self.close.truncate(len);
+        self.volume.truncate(len);
+        self.buy_volume.truncate(len);
+        self.sell_volume.truncate(len);
+        self.sync_index();
+    }
+
+    /// Set (not accumulate) the most recent candle's buy/sell volume.
+    pub(crate) fn set_flow_last(&mut self, buy: f64, sell: f64) {
+        if let Some(i) = self.len().checked_sub(1) {
+            self.buy_volume[i] = buy;
+            self.sell_volume[i] = sell;
+        }
+    }
+
     /// Borrow candle `i`, or `None` if out of bounds.
     pub fn get(&self, i: usize) -> Option<Candle> {
         if i >= self.len() {

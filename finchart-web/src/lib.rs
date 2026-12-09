@@ -15,7 +15,10 @@ use backend_terminal::{
     decimals_for_tick, render_chart, Annotation, ChartOptions, ColorMode, DepthPanel, HeatmapView,
     Style,
 };
-use market_core::{parse_event, parse_events, BookSide, CandleSeries, ChartState, MarketEvent};
+use market_core::{
+    parse_event, parse_events, BookSide, CandleSeries, ChartState, MarketEvent, Timeline,
+    DEFAULT_MAX_CHECKPOINTS,
+};
 use render_core::{cull, Viewport};
 
 /// Level 2 levels shown per side in the depth panel.
@@ -30,13 +33,18 @@ const MAX_SPEED: f64 = 64.0;
 const CHROME_COLS: usize = 26;
 const MIN_FIT_WINDOW: usize = 10;
 
+/// Events between seek checkpoints (about 30 s of an engine recording).
+const CHECKPOINT_EVERY: usize = 250;
+
 /// An interactive chart driven by streamed `MarketEvent` text lines.
 ///
 /// Follows the newest candle by default; `pan`/`zoom` switch to a manual viewport,
 /// and `follow` returns to tailing the live edge.
 #[wasm_bindgen]
 pub struct WasmChart {
-    state: ChartState,
+    /// The loaded (or streamed) events and the chart state folded to the clock,
+    /// with seek checkpoints so rewinding never refolds the whole recording.
+    timeline: Timeline,
     viewport: Viewport,
     following: bool,
     window: usize,
@@ -55,10 +63,7 @@ pub struct WasmChart {
     tick_size: f64,
     heatmap_capacity: Option<usize>,
     trade_cap: usize,
-    /// A loaded recording and the playback clock over it: `position` is seconds
-    /// since its first event, and `applied` counts the events folded so far.
-    events: Vec<MarketEvent>,
-    applied: usize,
+    /// The playback clock: seconds since the recording's first event.
     position: f64,
     speed: f64,
 }
@@ -77,15 +82,11 @@ impl WasmChart {
         symbol: String,
     ) -> WasmChart {
         let heatmap_capacity = (heatmap_capacity != 0).then_some(heatmap_capacity);
-        let state = ChartState::from_history(
-            CandleSeries::new(),
-            interval_secs,
-            tick_size,
-            heatmap_capacity,
-            trade_cap,
-        );
-        WasmChart {
-            state,
+        let mut chart = WasmChart {
+            timeline: Timeline::new(
+                ChartState::from_history(CandleSeries::new(), 1, 0.01, None, 0),
+                Vec::new(),
+            ),
             viewport: Viewport::full(0),
             following: true,
             window: if window == 0 { DEFAULT_WINDOW } else { window },
@@ -98,11 +99,11 @@ impl WasmChart {
             tick_size,
             heatmap_capacity,
             trade_cap,
-            events: Vec::new(),
-            applied: 0,
             position: 0.0,
             speed: 1.0,
-        }
+        };
+        chart.reset();
+        chart
     }
 
     /// Load a whole recording (event lines; `#` lines are skipped) for timed
@@ -112,25 +113,25 @@ impl WasmChart {
     /// `advance` moves the clock by wall time × speed, so the pace does not depend
     /// on how often the page calls it or on how dense the events are.
     pub fn load(&mut self, text: &str) {
-        self.events = parse_events(text);
+        self.timeline = Timeline::new(self.fresh_state(), parse_events(text))
+            .with_checkpoints(CHECKPOINT_EVERY, DEFAULT_MAX_CHECKPOINTS);
+        self.trades = 0;
         self.restart();
     }
 
     /// Show the recording as it stood `secs` after its first event (clamped to
-    /// the recording), rebuilding the chart from the start.
+    /// the recording) and return to follow mode. Seeking forward folds on from
+    /// the current point; seeking back restores the nearest checkpoint.
     pub fn seek(&mut self, secs: f64) {
-        self.reset();
-        self.applied = 0;
+        self.viewport = Viewport::full(0);
+        self.following = true;
         self.position = secs.clamp(0.0, self.duration());
         self.fold_to_position();
     }
 
-    /// Rewind the loaded recording to its start, rebuilding the chart.
+    /// Rewind the loaded recording to its start.
     pub fn restart(&mut self) {
-        self.reset();
-        self.applied = 0;
-        self.position = 0.0;
-        self.fold_to_position();
+        self.seek(0.0);
     }
 
     /// Move the clock forward by `wall_secs` × speed, folding every event up to
@@ -160,7 +161,8 @@ impl WasmChart {
 
     /// Seconds from the recording's first event to its last.
     pub fn duration(&self) -> f64 {
-        match (self.events.first(), self.events.last()) {
+        let events = self.timeline.events();
+        match (events.first(), events.last()) {
             (Some(first), Some(last)) => (last.ts() - first.ts()) as f64,
             _ => 0.0,
         }
@@ -168,14 +170,14 @@ impl WasmChart {
 
     /// Whether every event of the loaded recording has been played.
     pub fn finished(&self) -> bool {
-        self.applied >= self.events.len()
+        self.timeline.applied() >= self.timeline.events().len()
     }
 
     /// Fold one serialized event line (e.g. `T 60 100.0 2 B`) into the chart.
     /// Unparseable lines are ignored.
     pub fn apply_line(&mut self, line: &str) {
         if let Some(ev) = parse_event(line) {
-            self.apply(&ev);
+            self.apply(ev);
         }
     }
 
@@ -186,18 +188,15 @@ impl WasmChart {
         }
     }
 
-    /// Clear all state (used when switching scenarios). Returns to follow mode.
+    /// Clear all state, including a loaded recording (used when switching
+    /// scenarios). Returns to follow mode.
     pub fn reset(&mut self) {
-        self.state = ChartState::from_history(
-            CandleSeries::new(),
-            self.interval_secs,
-            self.tick_size,
-            self.heatmap_capacity,
-            self.trade_cap,
-        );
+        self.timeline = Timeline::new(self.fresh_state(), Vec::new())
+            .with_checkpoints(CHECKPOINT_EVERY, DEFAULT_MAX_CHECKPOINTS);
         self.viewport = Viewport::full(0);
         self.following = true;
         self.trades = 0;
+        self.position = 0.0;
     }
 
     /// Render one ANSI frame of exactly `rows` lines, each `cols` visible chars.
@@ -216,7 +215,7 @@ impl WasmChart {
 
     /// Scroll the manual viewport by `delta` candles (leaves follow mode).
     pub fn pan(&mut self, delta: i32) {
-        let len = self.state.series().len();
+        let len = self.timeline.state().series().len();
         self.viewport = self.effective_viewport(len).pan(delta as isize, len);
         self.following = false;
     }
@@ -224,7 +223,7 @@ impl WasmChart {
     /// Zoom the manual viewport around its center (leaves follow mode).
     /// `factor < 1.0` zooms in; `> 1.0` zooms out.
     pub fn zoom(&mut self, factor: f64) {
-        let len = self.state.series().len();
+        let len = self.timeline.state().series().len();
         self.viewport = self.effective_viewport(len).zoom(factor, len);
         self.following = false;
     }
@@ -276,12 +275,12 @@ impl WasmChart {
 
     /// Number of candles currently in the series.
     pub fn series_len(&self) -> usize {
-        self.state.series().len()
+        self.timeline.state().series().len()
     }
 
     /// Number of candles currently visible in the viewport.
     pub fn visible_candles(&self) -> usize {
-        self.effective_viewport(self.state.series().len())
+        self.effective_viewport(self.timeline.state().series().len())
             .candle_count()
     }
 
@@ -292,30 +291,48 @@ impl WasmChart {
 }
 
 impl WasmChart {
-    fn apply(&mut self, ev: &MarketEvent) {
-        if matches!(ev, MarketEvent::Trade(_)) {
-            self.trades += 1;
-        }
-        self.state.apply(ev);
+    /// Fold a streamed event now, whatever its time.
+    fn apply(&mut self, ev: MarketEvent) {
+        self.timeline.append([ev]);
+        self.fold_to(i64::MAX);
     }
 
-    /// Fold every not-yet-applied event at or before the clock.
+    /// Fold the timeline to the clock: every event up to the first one stamped
+    /// after `start + ⌊position⌋` (timestamps are whole seconds).
     fn fold_to_position(&mut self) {
-        let Some(start) = self.events.first().map(MarketEvent::ts) else {
+        let Some(start) = self.timeline.events().first().map(MarketEvent::ts) else {
             return;
         };
-        while let Some(ev) = self.events.get(self.applied) {
-            if (ev.ts() - start) as f64 > self.position {
-                break;
-            }
-            // Field-by-field rather than `self.apply`, so the event is borrowed
-            // from `self.events` instead of cloned (snapshots carry whole books).
-            if matches!(ev, MarketEvent::Trade(_)) {
-                self.trades += 1;
-            }
-            self.state.apply(ev);
-            self.applied += 1;
-        }
+        self.fold_to(start + self.position.floor() as i64);
+    }
+
+    /// Seek the timeline to `ts`, keeping the trade count in step: counted on
+    /// for a fold forward, recounted after a rewind.
+    fn fold_to(&mut self, ts: i64) {
+        let before = self.timeline.applied();
+        self.timeline.seek(ts);
+        let after = self.timeline.applied();
+        let trades_in = |r: std::ops::Range<usize>| {
+            self.timeline.events()[r]
+                .iter()
+                .filter(|e| matches!(e, MarketEvent::Trade(_)))
+                .count()
+        };
+        self.trades = if after >= before {
+            self.trades + trades_in(before..after)
+        } else {
+            trades_in(0..after)
+        };
+    }
+
+    fn fresh_state(&self) -> ChartState {
+        ChartState::from_history(
+            CandleSeries::new(),
+            self.interval_secs,
+            self.tick_size,
+            self.heatmap_capacity,
+            self.trade_cap,
+        )
     }
 
     /// The viewport to render with: the live tail when following, else the manual
@@ -331,18 +348,20 @@ impl WasmChart {
     /// Full render assembly (mirrors `examples-matching-engine::render_state`),
     /// parameterized on color so tests can request plain output.
     fn render_with(&self, cols: usize, rows: usize, color: ColorMode) -> String {
-        let series = self.state.series();
+        let series = self.timeline.state().series();
         let view = cull(series, &self.effective_viewport(series.len()));
         let (lo, hi) = view.price_extent().unwrap_or((0.0, 1.0));
 
         let heatmap = self
-            .state
+            .timeline
+            .state()
             .heatmap()
             .filter(|_| self.show_heatmap)
             .map(|h| HeatmapView::from_heatmap(h, lo, hi));
 
         let to_tuples = |side| {
-            self.state
+            self.timeline
+                .state()
                 .book()
                 .top_n(side, DEPTH_LEVELS)
                 .into_iter()
@@ -352,7 +371,7 @@ impl WasmChart {
         let depth = DepthPanel {
             bids: to_tuples(BookSide::Bid),
             asks: to_tuples(BookSide::Ask),
-            spread: self.state.spread(),
+            spread: self.timeline.state().spread(),
         };
 
         render_chart(
@@ -385,7 +404,7 @@ impl WasmChart {
             fmt_speed(self.speed),
             clock(self.position),
             clock(self.duration()),
-            self.state.cumulative_delta(),
+            self.timeline.state().cumulative_delta(),
         )
     }
 }
@@ -467,6 +486,44 @@ mod tests {
             after < before,
             "zoom did not shrink window: {after} !< {before}"
         );
+    }
+
+    #[test]
+    fn forward_seeks_fold_on_and_backward_seeks_rewind_exactly() {
+        let mut text = String::from("# finchart interval=60 tick=0.05\n");
+        for i in 0..3_000 {
+            text.push_str(&format!(
+                "T {} 100.{} 1 {}\n",
+                i,
+                i % 10,
+                if i % 3 == 0 { "S" } else { "B" }
+            ));
+        }
+        let mut c = chart();
+        c.load(&text);
+        c.seek(1_000.0);
+        let at_1000 = c.timeline.applied();
+        c.seek(2_000.0);
+        // Only the events between the two points were applied.
+        assert_eq!(
+            c.timeline.last_seek_applied(),
+            c.timeline.applied() - at_1000
+        );
+        let (len, trades) = (c.series_len(), c.trade_count());
+
+        c.seek(500.0);
+        let mut fresh = chart();
+        fresh.load(&text);
+        fresh.seek(500.0);
+        assert_eq!(c.timeline.state(), fresh.timeline.state());
+        assert_eq!(c.trade_count(), fresh.trade_count());
+        assert!(
+            c.timeline.last_seek_applied() < 1_000,
+            "restored a checkpoint"
+        );
+
+        c.seek(2_000.0);
+        assert_eq!((c.series_len(), c.trade_count()), (len, trades));
     }
 
     #[test]
