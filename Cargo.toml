@@ -7,6 +7,7 @@ members = [
     "finchart",
     "examples-matching-engine",
     "finchart-web",
+    "finchart-ratatui",
 ]
 
 [workspace.package]

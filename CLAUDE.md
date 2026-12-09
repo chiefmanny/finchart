@@ -57,6 +57,7 @@ cargo run -p examples-matching-engine -- --replay artifacts/feed/events.txt   # 
 cargo run -p examples-matching-engine -- --endpoint http://host:50051 --symbol BTCUSD  # live: connect to the matching engine (needs a running server)
 docs/media/render.sh                    # re-record the README GIFs/PNGs from docs/media/*.tape (needs vhs + ffmpeg)
 cargo test -p finchart-web              # host unit tests for the WASM chart binding (no wasm needed)
+cargo run -p finchart-ratatui --example basic   # the chart as a ratatui widget in a bordered block
 ./web/build.sh                          # build the WASM bundle -> web/pkg (needs wasm-pack + wasm32 target)
 python3 -m http.server --directory web  # serve the browser demo at http://localhost:8000
 finchart bench                          # demo chart + 10k/100k/1M benchmark table
@@ -81,6 +82,7 @@ crates/
 finchart/            # binary `finchart` (crossterm): cli.rs (pure hand-rolled parser), term.rs (Screen), frame.rs, live/ (live, snapshot live, scenario, record), browse.rs, player.rs (replay), bench/ (bench, snapshot chart)
 examples-matching-engine/  # binary: gRPC matching-engine adapter — translate streams -> MarketEvent -> ChartState (tonic/tokio confined here)
 finchart-web/        # lib (cdylib+rlib): wasm-bindgen wrapper — WasmChart folds MarketEvent lines -> ChartState -> render_chart (ANSI); wasm-bindgen confined here
+finchart-ratatui/    # lib: ChartWidget (ratatui-core Widget) = render_cells copied into a Buffer + Theme; ratatui confined here
 web/                 # static browser demo: index.html + main.js (xterm.js) + build.sh + scenarios/*.txt; pkg/ is generated (gitignored)
 ```
 
@@ -88,8 +90,9 @@ Dependency direction: `backend-terminal` → `render-core` → `market-core`.
 The binaries depend on all three. The core crates stay **zero-dependency**:
 `crossterm` is confined to `finchart`/`examples-matching-engine`, all
 gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
-`examples-matching-engine`, and `wasm-bindgen` lives **only** in `finchart-web`
-(all verified via `cargo tree`). The adapter's vendored proto is compiled by
+`examples-matching-engine`, `wasm-bindgen` lives **only** in `finchart-web`, and
+`ratatui-core` (plus `ratatui` as a dev-dependency for its example) lives **only**
+in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored proto is compiled by
 `build.rs` (`tonic-build` + a bundled `protoc`).
 
 ## Architecture notes / conventions
@@ -264,7 +267,13 @@ gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
 - **Scales clamp and guard.** `PriceScale` handles a flat price range
   (centers instead of dividing by zero). Both scales clamp into range.
 - **`render_chart` is the single rendering API** (the old `render`/`render_with`
-  were removed in V2). It's pure (returns a `String`) and composes a status line,
+  were removed in V2); `render_cells` is the same frame as a public `CellGrid` of
+  `Cell { ch, color }` (`CellColor` = semantic `Default/Up/Down/Note` roles), and
+  `render_chart` = `render_cells` + `CellGrid::to_plain`/`to_ansi` (byte-identical,
+  golden-guarded). `ChartOptions` is `#[non_exhaustive]`: build it with
+  `ChartOptions::new(w, h).with_*(…)`; `price_decimals` (default 2,
+  `decimals_for_tick(tick)`) drives every printed price, and callers pass
+  `decimals_for_tick(state.tick_size())`. It's pure (returns a `String`) and composes a status line,
   price gutter, OHLC/candle plot, optional volume panel, and a UTC time axis.
   `ChartOptions.crosshair` (`Crosshair { col, row }`, screen cells) snaps to the bar
   under `col`, draws `┆` (and `┄` + a gutter price when `row` is in the price plot)
@@ -345,9 +354,10 @@ See `docs/verification.md` for the full workflow and acceptance criteria.
 Do not add without an explicit new milestone: WebGPU, browser Canvas, exchange/
 broker APIs, indicators, plugin systems, footprint charts. gRPC/protobuf and
 async/networking are permitted **only inside `examples-matching-engine`** (the
-matching-engine adapter, `docs/matching-engine-adapter-v1-plan.md`), and
+matching-engine adapter, `docs/matching-engine-adapter-v1-plan.md`),
 `wasm-bindgen` **only inside `finchart-web`** (the web showcase,
-`docs/web-showcase-v1-plan.md`) — never in
+`docs/web-showcase-v1-plan.md`), and `ratatui`/`ratatui-core` **only inside
+`finchart-ratatui`** (`docs/library-readiness-v1-plan.md`) — never in
 `market-core`/`render-core`/`backend-terminal`, which stay data-source agnostic and
 zero-dependency. The web showcase reuses the existing terminal renderer via WASM
 (xterm.js displays its ANSI); it is **not** a Canvas/WebGPU backend, and V1 is
