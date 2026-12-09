@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use backend_terminal::{render_chart, ChartOptions, ColorMode, Style};
 use market_core::{generate, CandleSeries, GenConfig};
-use render_core::{cull, Viewport};
+use render_core::{cull, CulledView, Viewport};
 
 pub(crate) mod snapshot;
 
@@ -55,9 +55,14 @@ struct BenchResult {
     size: usize,
     visible: usize,
     bytes: usize,
+    index_bytes: usize,
     gen: Duration,
     cull: Duration,
     render: Duration,
+    /// Rendering the whole series (zoomed all the way out), via the range index.
+    zoomed: Duration,
+    /// The same frame from a view without its series link: a linear scan.
+    zoomed_scan: Duration,
 }
 
 /// Benchmark one dataset `size`: generate (averaged over `gen_reps`), then cull
@@ -107,32 +112,67 @@ fn bench_one(size: usize, gen_reps: usize, hot_reps: usize) -> BenchResult {
         black_box(&out);
     }
 
+    // Zoomed all the way out: every candle visible, aggregated to the screen.
+    // Once through the range index, once as a plain scan (no series link).
+    let all = cull(&series, &Viewport::full(size));
+    let scan = CulledView {
+        source: None,
+        ..all
+    };
+    let time_render = |view: &CulledView| {
+        let mut total = Duration::ZERO;
+        for _ in 0..hot_reps.max(1) {
+            let t = Instant::now();
+            black_box(render_chart(view, &render_opts));
+            total += t.elapsed();
+        }
+        total / hot_reps.max(1) as u32
+    };
+    let zoomed = time_render(&all);
+    let zoomed_scan = time_render(&scan);
+
     BenchResult {
         size,
         visible: view.len(),
         bytes: series.column_bytes(),
+        index_bytes: series.index_bytes(),
         gen: gen_total / gen_reps.max(1) as u32,
         cull: cull_total / hot_reps.max(1) as u32,
         render: render_total / hot_reps.max(1) as u32,
+        zoomed,
+        zoomed_scan,
     }
 }
 
 fn print_bench_table() {
-    println!("benchmark — generate, cull {VISIBLE}, render {RENDER_W}x{RENDER_H} (averaged)\n");
+    println!("benchmark — generate, cull {VISIBLE}, render {RENDER_W}x{RENDER_H} (averaged)");
+    println!("  all(µs): every candle on screen (zoomed out), via the range index");
+    println!("  scan(µs): the same frame without the index\n");
     println!(
-        "{:>12}  {:>8}  {:>10}  {:>10}  {:>11}  {:>10}",
-        "dataset", "visible", "gen(ms)", "cull(µs)", "render(µs)", "mem"
+        "{:>12}  {:>8}  {:>10}  {:>10}  {:>11}  {:>10}  {:>11}  {:>10}  {:>10}",
+        "dataset",
+        "visible",
+        "gen(ms)",
+        "cull(µs)",
+        "render(µs)",
+        "all(µs)",
+        "scan(µs)",
+        "mem",
+        "index"
     );
     for &size in &[10_000usize, 100_000, 1_000_000] {
         let r = bench_one(size, 5, 200);
         println!(
-            "{:>12}  {:>8}  {:>10.3}  {:>10.3}  {:>11.3}  {:>8.2} MiB",
+            "{:>12}  {:>8}  {:>10.3}  {:>10.3}  {:>11.3}  {:>10.3}  {:>11.3}  {:>6.2} MiB  {:>6.1} KiB",
             fmt_count(r.size),
             r.visible,
             r.gen.as_secs_f64() * 1e3,
             r.cull.as_secs_f64() * 1e6,
             r.render.as_secs_f64() * 1e6,
+            r.zoomed.as_secs_f64() * 1e6,
+            r.zoomed_scan.as_secs_f64() * 1e6,
             r.bytes as f64 / (1024.0 * 1024.0),
+            r.index_bytes as f64 / 1024.0,
         );
     }
 }
@@ -161,6 +201,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bench_measures_a_zoomed_out_frame_both_ways() {
+        let r = bench_one(5_000, 1, 2);
+        assert_eq!(r.visible, VISIBLE);
+        assert!(r.index_bytes > 0);
+        assert!(r.zoomed > Duration::ZERO && r.zoomed_scan > Duration::ZERO);
+    }
 
     #[test]
     fn demo_chart_has_requested_height() {

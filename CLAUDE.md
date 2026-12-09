@@ -129,7 +129,17 @@ in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored pr
 - **Display-resolution LOD.** `render_core::aggregate(view, target_bars)` buckets
   visible candles into OHLC `Bar`s when candles exceed columns, so the renderer
   never overplots (preserves O/H/L/C + summed volume). `target_bars` comes from
-  `plot_cols / style.cell_width`.
+  `plot_cols / style.cell_width`. **Range index:** `CandleSeries` keeps sealed
+  block summaries (`summary.rs`: blocks of 64 and 4,096 candles, min low / max
+  high / summed volume, buy, sell) — only blocks wholly before the last candle,
+  so a push seals at most one block and `update_last`/`add_flow_last` cost
+  nothing; the index is a pure function of the columns (`PartialEq` holds).
+  `CandleSeries::range_summary(start, end)` reads it; `cull` sets
+  `CulledView.source = Some((series, start))`, and `CulledView::summary` /
+  `price_extent` / `aggregate` use the index for runs ≥ 256 candles
+  (`INDEX_MIN_SPAN`; shorter runs scan, so normal-zoom sums stay bit-identical).
+  `cumulative_delta` reads it too. `finchart bench` shows the zoomed-out frame
+  indexed (`all`) vs scanned (`scan`).
 - **Incremental candle building (live).** `market_core::CandleBuilder` folds a
   `Tick` stream into a `CandleSeries`: the forming candle is the *last element*,
   mutated in place via `CandleSeries::update_last` (new open = prior close, then

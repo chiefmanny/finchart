@@ -16,6 +16,9 @@ pub struct Candle {
     pub volume: f64,
 }
 
+pub use crate::summary::RangeSummary;
+use crate::summary::{Columns, SummaryIndex};
+
 /// Columnar OHLCV store: one packed array per field.
 ///
 /// Invariant: every column has the same length (`== self.len()`). All mutation
@@ -35,6 +38,9 @@ pub struct CandleSeries {
     volume: Vec<f64>,
     buy_volume: Vec<f64>,
     sell_volume: Vec<f64>,
+    /// Block summaries for [`range_summary`](Self::range_summary); derived from
+    /// the columns and kept in step by every mutation.
+    index: SummaryIndex,
 }
 
 impl CandleSeries {
@@ -54,6 +60,7 @@ impl CandleSeries {
             volume: Vec::with_capacity(n),
             buy_volume: Vec::with_capacity(n),
             sell_volume: Vec::with_capacity(n),
+            index: SummaryIndex::default(),
         }
     }
 
@@ -80,6 +87,7 @@ impl CandleSeries {
         self.volume.push(c.volume);
         self.buy_volume.push(0.0);
         self.sell_volume.push(0.0);
+        self.sync_index();
     }
 
     /// Accumulate aggressive `buy`/`sell` volume onto the most recent candle.
@@ -128,6 +136,44 @@ impl CandleSeries {
         self.volume[i] = c.volume;
     }
 
+    /// The extremes and volume totals of candles `start..end` (clamped to the
+    /// series; empty when `start >= end`), read from a block index: whole blocks
+    /// of 64 and 4,096 candles plus the ragged edges, so it costs about
+    /// `128 + (end − start) / 4096` steps rather than `end − start`. Lows and highs
+    /// are exact; sums can differ from a left-to-right sum in the last bits.
+    pub fn range_summary(&self, start: usize, end: usize) -> RangeSummary {
+        self.index.query(&self.columns(), start, end)
+    }
+
+    /// Bytes held by the range index behind [`range_summary`](Self::range_summary)
+    /// (about 1% of [`column_bytes`](Self::column_bytes)).
+    pub fn index_bytes(&self) -> usize {
+        self.index.bytes()
+    }
+
+    fn columns(&self) -> Columns<'_> {
+        Columns {
+            low: &self.low,
+            high: &self.high,
+            volume: &self.volume,
+            buy: &self.buy_volume,
+            sell: &self.sell_volume,
+        }
+    }
+
+    /// Seal (or unseal) index blocks after the series length changed. Changes to
+    /// the last candle need no index work: it is never in a sealed block.
+    fn sync_index(&mut self) {
+        let cols = Columns {
+            low: &self.low,
+            high: &self.high,
+            volume: &self.volume,
+            buy: &self.buy_volume,
+            sell: &self.sell_volume,
+        };
+        self.index.sync_len(&cols);
+    }
+
     /// Iterate candles in index order.
     pub fn iter(&self) -> impl Iterator<Item = Candle> + '_ {
         (0..self.len()).map(move |i| {
@@ -149,6 +195,7 @@ impl CandleSeries {
             volume,
             buy_volume,
             sell_volume,
+            index: _,
         } = self;
         size_of_val(ts.as_slice())
             + [open, high, low, close, volume, buy_volume, sell_volume]
@@ -185,6 +232,10 @@ impl CandleSeries {
         &self.sell_volume
     }
 }
+
+#[cfg(test)]
+#[path = "summary_tests.rs"]
+mod summary_tests;
 
 #[cfg(test)]
 mod tests {

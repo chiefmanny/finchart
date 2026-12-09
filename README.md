@@ -324,18 +324,25 @@ print!("{}", render_chart(&view, &ChartOptions { width: 120, height: 30, ..Defau
 ## Performance
 
 `finchart bench` generates a series, culls a 200-candle
-viewport and renders a 120×40 frame, averaging repeated runs. Measured on an
+viewport and renders a 120×40 frame, averaging repeated runs. It then renders the
+same frame zoomed all the way out, with every candle on screen, once through the
+series' range index (**All**) and once as a plain scan (**Scan**). Measured on an
 Apple M4; your numbers will differ, but the pattern should not.
 
-| Candles in series | Generate | Cull | Render | Memory (columns) |
-|---:|---:|---:|---:|---:|
-| 10,000 | 0.17 ms | 29 ns | 12.2 µs | 0.61 MiB |
-| 100,000 | 1.73 ms | 29 ns | 11.8 µs | 6.10 MiB |
-| 1,000,000 | 18.4 ms | 29 ns | 13.1 µs | 61.04 MiB |
+| Candles in series | Generate | Cull | Render (200) | All | Scan | Memory (columns + index) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 0.32 ms | 22 ns | 11.9 µs | 15.5 µs | 32.0 µs | 0.61 MiB + 6 KiB |
+| 100,000 | 1.85 ms | 26 ns | 8.9 µs | 13.7 µs | 197 µs | 6.10 MiB + 62 KiB |
+| 1,000,000 | 16.9 ms | 16 ns | 7.1 µs | 12.8 µs | 1,833 µs | 61.04 MiB + 620 KiB |
 
-Culling sets two slice bounds and rendering touches only what is on screen, so
-both stay flat while the series grows 100×. A full frame takes microseconds,
-well under one 60 Hz refresh (16.7 ms).
+Culling sets two slice bounds, so it stays flat while the series grows 100×.
+Rendering only touches what is on screen, including when everything is: when the
+visible candles outnumber the screen columns they are merged into bars, and each
+bar's high, low and volume come from a two-level block index (blocks of 64 and
+4,096 candles) instead of a scan, so a zoomed-out frame costs about the same at a
+million candles as at ten thousand. The index adds about 1% to memory and is kept
+current as live candles form; the session's cumulative delta reads it too. A full
+frame takes microseconds, well under one 60 Hz refresh (16.7 ms).
 
 ## Also in the browser
 

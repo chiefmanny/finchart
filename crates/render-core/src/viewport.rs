@@ -2,7 +2,7 @@
 //! `CandleSeries` and borrow just those columns (zero copy), plus the visible
 //! price extent that the price scale autoscales to.
 
-use market_core::CandleSeries;
+use market_core::{CandleSeries, RangeSummary};
 
 /// Smallest window the user can zoom into, so candles never collapse to nothing.
 pub const MIN_CANDLES: usize = 8;
@@ -85,6 +85,10 @@ impl Viewport {
     }
 }
 
+/// Runs of at least this many candles are summarized from the series' range
+/// index; shorter runs are scanned (cheaper, and bit-identical sums).
+pub(crate) const INDEX_MIN_SPAN: usize = 256;
+
 /// A zero-copy borrow of the visible candle columns.
 #[derive(Debug, Clone, Copy)]
 pub struct CulledView<'a> {
@@ -96,6 +100,11 @@ pub struct CulledView<'a> {
     pub volume: &'a [f64],
     pub buy: &'a [f64],
     pub sell: &'a [f64],
+    /// The series this view was culled from and the index of its first candle,
+    /// so long runs are summarized from the series' range index
+    /// ([`CandleSeries::range_summary`]) instead of scanned. [`cull`] sets it; a
+    /// hand-built view may leave it `None` (every query scans).
+    pub source: Option<(&'a CandleSeries, usize)>,
 }
 
 impl CulledView<'_> {
@@ -116,9 +125,33 @@ impl CulledView<'_> {
         if self.is_empty() {
             return None;
         }
-        let min = self.low.iter().copied().fold(f64::INFINITY, f64::min);
-        let max = self.high.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        Some((min, max))
+        let r = self.summary(0, self.len());
+        Some((r.low, r.high))
+    }
+
+    /// The extremes and volume totals of visible candles `start..end` (indices
+    /// into this view). Long runs read the series' range index when the view
+    /// knows its source (lows/highs exact, sums to the last bits); short runs
+    /// and hand-built views scan.
+    pub fn summary(&self, start: usize, end: usize) -> RangeSummary {
+        let end = end.min(self.len());
+        if start >= end {
+            return RangeSummary::EMPTY;
+        }
+        if let Some((series, offset)) = self.source {
+            if end - start >= INDEX_MIN_SPAN {
+                return series.range_summary(offset + start, offset + end);
+            }
+        }
+        let mut r = RangeSummary::EMPTY;
+        for i in start..end {
+            r.low = r.low.min(self.low[i]);
+            r.high = r.high.max(self.high[i]);
+            r.volume += self.volume[i];
+            r.buy_volume += self.buy[i];
+            r.sell_volume += self.sell[i];
+        }
+        r
     }
 }
 
@@ -136,7 +169,8 @@ pub fn cull<'a>(series: &'a CandleSeries, vp: &Viewport) -> CulledView<'a> {
         close: &series.close()[r.clone()],
         volume: &series.volume()[r.clone()],
         buy: &series.buy_volume()[r.clone()],
-        sell: &series.sell_volume()[r],
+        sell: &series.sell_volume()[r.clone()],
+        source: Some((series, r.start)),
     }
 }
 

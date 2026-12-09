@@ -12,9 +12,10 @@ mod live;
 mod rng;
 mod scenario;
 mod state;
+mod summary;
 mod synth;
 
-pub use candle::{Candle, CandleSeries};
+pub use candle::{Candle, CandleSeries, RangeSummary};
 pub use depth::{BestBidAsk, BookSide, DepthLevel, DepthSnapshot, DepthUpdate, OrderBook};
 pub use event::{parse_event, parse_events, serialize_event, serialize_events, MarketEvent};
 pub use heatmap::LiquidityHeatmap;

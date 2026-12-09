@@ -3,6 +3,7 @@
 //! columns. Open/high/low/close/volume are preserved per bucket so no data is
 //! lost to overplotting.
 
+use crate::viewport::INDEX_MIN_SPAN;
 use crate::CulledView;
 
 /// One aggregated OHLC(V) bar covering a contiguous run of candles.
@@ -46,18 +47,27 @@ pub fn aggregate(view: &CulledView, target_bars: usize) -> Vec<Bar> {
         let start = b * n / buckets;
         let end = (b + 1) * n / buckets;
 
-        let mut high = view.high[start];
-        let mut low = view.low[start];
-        let mut volume = 0.0;
-        let mut buy_volume = 0.0;
-        let mut sell_volume = 0.0;
-        for i in start..end {
-            high = high.max(view.high[i]);
-            low = low.min(view.low[i]);
-            volume += view.volume[i];
-            buy_volume += view.buy[i];
-            sell_volume += view.sell[i];
-        }
+        // Long buckets (zoomed out) come from the series' range index, so a
+        // frame's cost follows the bar count, not the visible candle count.
+        let (high, low, volume, buy_volume, sell_volume) =
+            if view.source.is_some() && end - start >= INDEX_MIN_SPAN {
+                let r = view.summary(start, end);
+                (r.high, r.low, r.volume, r.buy_volume, r.sell_volume)
+            } else {
+                let mut high = view.high[start];
+                let mut low = view.low[start];
+                let mut volume = 0.0;
+                let mut buy_volume = 0.0;
+                let mut sell_volume = 0.0;
+                for i in start..end {
+                    high = high.max(view.high[i]);
+                    low = low.min(view.low[i]);
+                    volume += view.volume[i];
+                    buy_volume += view.buy[i];
+                    sell_volume += view.sell[i];
+                }
+                (high, low, volume, buy_volume, sell_volume)
+            };
 
         bars.push(Bar {
             start_ts: view.ts[start],
@@ -79,6 +89,72 @@ mod tests {
     use super::*;
     use crate::{cull, Viewport};
     use market_core::{generate, Candle, CandleSeries, GenConfig};
+
+    fn big(n: usize) -> CandleSeries {
+        let mut s = generate(&GenConfig {
+            seed: 21,
+            count: n,
+            start_ts: 0,
+            interval_secs: 60,
+            start_price: 100.0,
+            volatility: 0.02,
+            drift: 0.0,
+        });
+        // generate() fills flow too; make sure the columns are non-trivial.
+        assert!(s.buy_volume().iter().any(|&v| v > 0.0));
+        s.add_flow_last(3.0, 1.0);
+        s
+    }
+
+    /// The same view with its series link removed: every query scans linearly.
+    fn unindexed(v: CulledView<'_>) -> CulledView<'_> {
+        CulledView { source: None, ..v }
+    }
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+    }
+
+    #[test]
+    fn indexed_aggregation_matches_the_linear_scan() {
+        let s = big(50_000);
+        for (start, end, target) in [
+            (0, 50_000, 38),
+            (123, 49_001, 200),
+            (7, 40_000, 3),
+            (0, 50_000, 1),
+        ] {
+            let v = cull(&s, &Viewport::new(start, end));
+            assert!(v.source.is_some());
+            let fast = aggregate(&v, target);
+            let slow = aggregate(&unindexed(v), target);
+            assert_eq!(fast.len(), slow.len());
+            for (f, l) in fast.iter().zip(&slow) {
+                assert_eq!((f.start_ts, f.open, f.close), (l.start_ts, l.open, l.close));
+                assert_eq!((f.high, f.low), (l.high, l.low));
+                assert!(near(f.volume, l.volume));
+                assert!(near(f.buy_volume, l.buy_volume));
+                assert!(near(f.sell_volume, l.sell_volume));
+            }
+        }
+    }
+
+    #[test]
+    fn small_buckets_stay_byte_identical_to_the_linear_scan() {
+        let s = big(5_000);
+        let v = cull(&s, &Viewport::new(1_000, 4_000));
+        // 3,000 candles into 38 bars: buckets of ~79, under the index threshold.
+        assert_eq!(aggregate(&v, 38), aggregate(&unindexed(v), 38));
+    }
+
+    #[test]
+    fn indexed_price_extent_is_exact() {
+        let s = big(50_000);
+        let v = cull(&s, &Viewport::new(17, 49_999));
+        assert_eq!(v.price_extent(), unindexed(v).price_extent());
+        let small = cull(&s, &Viewport::new(17, 40));
+        assert_eq!(small.price_extent(), unindexed(small).price_extent());
+    }
 
     fn c(ts: i64, open: f64, high: f64, low: f64, close: f64, volume: f64) -> Candle {
         Candle {

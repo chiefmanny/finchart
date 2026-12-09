@@ -83,6 +83,8 @@ pub(crate) struct Metrics {
     pub culling: Duration,
     pub render: Duration,
     pub memory_bytes: usize,
+    /// Bytes of the series' range index (on top of `memory_bytes`).
+    pub index_bytes: usize,
 }
 
 /// Measure generation/culling/render timings for the fixed snapshot inputs.
@@ -130,6 +132,7 @@ pub(crate) fn measure() -> Metrics {
         culling,
         render,
         memory_bytes: snapshot_series().column_bytes(),
+        index_bytes: snapshot_series().index_bytes(),
     }
 }
 
@@ -147,7 +150,8 @@ pub(crate) fn metrics_json(m: &Metrics) -> String {
 \"generation_us\": {:.3},\n  \
 \"culling_us\": {:.3},\n  \
 \"render_us\": {:.3},\n  \
-\"memory_bytes\": {}\n}}\n",
+\"memory_bytes\": {},\n  \
+\"index_bytes\": {}\n}}\n",
         m.dataset_size,
         m.visible_candles,
         m.rendered_bars,
@@ -159,6 +163,7 @@ pub(crate) fn metrics_json(m: &Metrics) -> String {
         m.culling.as_secs_f64() * 1e6,
         m.render.as_secs_f64() * 1e6,
         m.memory_bytes,
+        m.index_bytes,
     )
 }
 
@@ -288,6 +293,7 @@ mod tests {
             "culling_us",
             "render_us",
             "memory_bytes",
+            "index_bytes",
         ] {
             assert!(json.contains(field), "metrics.json missing field: {field}");
         }
@@ -300,5 +306,6 @@ mod tests {
         assert_eq!(m.chart_width, CHART_WIDTH);
         assert_eq!(m.chart_height, CHART_HEIGHT);
         assert_eq!(m.memory_bytes, DATASET_SIZE * (8 + 7 * 8));
+        assert!(m.index_bytes > 0 && m.index_bytes * 50 < m.memory_bytes);
     }
 }

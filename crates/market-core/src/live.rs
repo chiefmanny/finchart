@@ -133,15 +133,11 @@ impl CandleBuilder {
         })
     }
 
-    /// Cumulative volume delta (CVD): running sum of `buy - sell` over every
-    /// candle in the series (closed history + forming).
+    /// Cumulative volume delta (CVD): total buy minus total sell volume over every
+    /// candle in the series (closed history + forming). Read from the series'
+    /// range index, so it costs about `n / 4096` steps, not `n`.
     pub fn cumulative_delta(&self) -> f64 {
-        self.series
-            .buy_volume()
-            .iter()
-            .zip(self.series.sell_volume())
-            .map(|(b, s)| b - s)
-            .sum()
+        self.series.range_summary(0, self.series.len()).delta()
     }
 
     /// Ingest a tick, mutating the forming candle (or rolling to a new one). Quiet
