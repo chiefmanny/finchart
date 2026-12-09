@@ -10,6 +10,8 @@ use crate::live::scenarios::parse_scenario;
 
 /// Frame rate for `finchart live` when `--fps` is not given.
 pub const DEFAULT_FPS: u64 = 12;
+/// Trades `finchart record` writes when `--trades` is not given.
+pub const DEFAULT_RECORD_TRADES: usize = 400;
 
 /// A fully parsed invocation.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +35,11 @@ pub enum Command {
     },
     Record {
         file: PathBuf,
+        /// How many trades to record (the depth and heartbeat events between
+        /// them come along).
+        trades: usize,
+        /// Per-tick drift of the price walk; `None` keeps the default trend.
+        drift: Option<f64>,
     },
 }
 
@@ -167,8 +174,10 @@ pub fn usage(command: &str) -> &'static str {
              NAMES:\n    ask-wall, bid-wall, ask-wall-pulled, bid-wall-pulled, sweep, bid-reload\n"
         }
         "record" => {
-            "finchart record <FILE>\n\n\
-             Write the seeded synthetic MarketEvent stream to FILE, one event per line.\n"
+            "finchart record <FILE> [--trades N] [--drift D]\n\n\
+             Write the seeded synthetic MarketEvent stream to FILE, one event per line.\n\n\
+             OPTIONS:\n    --trades N    how many trades to record (default 400; 30 make a\n                  one-minute candle)\n\
+             \x20   --drift D     per-tick drift of the price walk (default 0.0002, a\n                  steady climb; 0 gives a trendless market)\n"
         }
         _ => "",
     }
@@ -209,9 +218,26 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "browse" => Command::Browse,
         "bench" => Command::Bench,
         "replay" => Command::Replay(replay_args(&mut args)?),
-        "record" => Command::Record {
-            file: args.required("FILE")?.into(),
-        },
+        "record" => {
+            let file = args.required("FILE")?.into();
+            let trades = match args.flag("--trades")? {
+                None => DEFAULT_RECORD_TRADES,
+                Some(v) => v.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(|| {
+                    format!("finchart record: --trades needs a positive integer, got '{v}'")
+                })?,
+            };
+            let drift = match args.flag("--drift")? {
+                None => None,
+                Some(v) => Some(v.parse::<f64>().ok().filter(|d| d.is_finite()).ok_or_else(
+                    || format!("finchart record: --drift needs a number, got '{v}'"),
+                )?),
+            };
+            Command::Record {
+                file,
+                trades,
+                drift,
+            }
+        }
         "snapshot" => {
             let kind = match args.required("chart|live")?.as_str() {
                 "chart" => SnapshotKind::Chart,
@@ -579,10 +605,48 @@ mod tests {
         assert_eq!(
             parse_str("record out/events.txt"),
             Ok(Command::Record {
-                file: PathBuf::from("out/events.txt")
+                file: PathBuf::from("out/events.txt"),
+                trades: DEFAULT_RECORD_TRADES,
+                drift: None,
             })
         );
         assert!(parse_str("record").is_err());
+    }
+
+    #[test]
+    fn record_takes_a_trade_count() {
+        assert_eq!(
+            parse_str("record out.txt --trades 2400"),
+            Ok(Command::Record {
+                file: PathBuf::from("out.txt"),
+                trades: 2400,
+                drift: None,
+            })
+        );
+        assert!(parse_str("record out.txt --trades 0").is_err());
+        assert!(parse_str("record out.txt --trades many").is_err());
+    }
+
+    #[test]
+    fn record_takes_a_drift() {
+        assert_eq!(
+            parse_str("record out.txt --drift 0"),
+            Ok(Command::Record {
+                file: PathBuf::from("out.txt"),
+                trades: DEFAULT_RECORD_TRADES,
+                drift: Some(0.0),
+            })
+        );
+        assert_eq!(
+            parse_str("record out.txt --drift -0.0001"),
+            Ok(Command::Record {
+                file: PathBuf::from("out.txt"),
+                trades: DEFAULT_RECORD_TRADES,
+                drift: Some(-0.0001),
+            })
+        );
+        assert!(parse_str("record out.txt --drift up").is_err());
+        assert!(parse_str("record out.txt --drift NaN").is_err());
     }
 
     #[test]

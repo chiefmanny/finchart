@@ -14,28 +14,35 @@ const asset = (path) => new URL(path + VERSION, import.meta.url).href;
 const wasm = await import(asset('./pkg/finchart_web.js'));
 const { WasmChart } = wasm;
 
-// Each scenario is a recorded MarketEvent file plus the ChartState params it was
+// Each scenario is a recorded MarketEvent file, the ChartState params it was
 // recorded with (interval/tick must match for candles to bucket correctly), and
-// the playback speed it opens at (recorded seconds per second).
+// how it plays: from `start` to `end` (seconds into the recording; the chart
+// opens with everything before `start` already on screen, like
+// `finchart replay --start`), at `speed` recorded seconds per second, with the
+// heatmap on or off to begin with. `cmd` is the terminal command that shows the
+// same thing, for the title bar.
 //
 // To add a matching-engine session, record it (see web/record-client.sh) and add
 // an entry here. Entries whose file is missing are skipped automatically.
 const SCENARIOS = [
-  // The page opens on the first one: the most telling of the recordings.
+  // The page opens on the first one.
   { id: 'large-buy-sweep', label: 'Large buy sweep (engine)', file: 'scenarios/large_buy_sweep.txt',
-    desc: 'A 10,000-share buy sweeps a deep book ~70 s in',
-    interval: 1, tick: 0.01, heatmap: 160, tradeCap: 64, window: 60, speed: 4 },
-  { id: 'baseline', label: 'Baseline (synthetic)', file: 'scenarios/baseline.txt',
-    desc: 'Synthetic feed — deterministic reference market',
-    interval: 60, tick: 0.05, heatmap: 160, tradeCap: 64, window: 60, speed: 32 },
-  // Engine-matched three-minute sessions. interval:1 so a seconds-scale capture
-  // renders as a candle sequence (LOD handles density).
-  { id: 'normal-market', label: 'Normal market (engine)', file: 'scenarios/normal_market.txt',
-    desc: 'An ordinary two-sided session',
-    interval: 1, tick: 0.01, heatmap: 160, tradeCap: 64, window: 60, speed: 4 },
+    desc: 'A 10,000-share buy sweeps a deep book',
+    cmd: 'finchart replay large_buy_sweep.txt --start 0:50',
+    interval: 1, tick: 0.01, heatmapCap: 160, tradeCap: 64,
+    start: 50, end: 105, speed: 4, heatmap: true },
   { id: 'liquidity-crisis', label: 'Liquidity crisis (engine)', file: 'scenarios/liquidity_crisis.txt',
     desc: 'Liquidity withdraws, then buying runs through the gap',
-    interval: 1, tick: 0.01, heatmap: 160, tradeCap: 64, window: 60, speed: 4 },
+    cmd: 'finchart replay liquidity_crisis.txt --start 2:05',
+    interval: 1, tick: 0.01, heatmapCap: 160, tradeCap: 64,
+    start: 125, speed: 4, heatmap: true },
+  // `finchart record synthetic.txt --trades 2400 --drift 0`: 80 one-minute candles
+  // of the seeded feed `finchart live` uses, without its upward trend.
+  { id: 'synthetic', label: 'Synthetic market', file: 'scenarios/synthetic.txt',
+    desc: 'The seeded synthetic feed: one-minute candles, order flow and depth',
+    cmd: 'finchart replay synthetic.txt --start 36:00',
+    interval: 60, tick: 0.05, heatmapCap: 160, tradeCap: 64,
+    start: 36 * 60, speed: 32, heatmap: false },
 ];
 
 // The speeds the slider steps through: the same as `finchart replay`'s.
@@ -61,14 +68,25 @@ const els = {
   panl: document.getElementById('panl'),
   panr: document.getElementById('panr'),
   follow: document.getElementById('follow'),
+  heatmap: document.getElementById('heatmap'),
   desc: document.getElementById('desc'),
+  cmd: document.getElementById('cmd'),
 };
 
 // --- terminal ---------------------------------------------------------------
 const term = new Terminal({
   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
   fontSize: 13,
-  theme: { background: '#0d1117', foreground: '#c9d1d9' },
+  // GitHub Dark, the theme the README recordings were made in (docs/media/*.tape),
+  // so the page's colors match theirs.
+  theme: {
+    background: '#101216', foreground: '#8b949e', cursor: '#101216',
+    black: '#000000', red: '#f78166', green: '#56d364', yellow: '#e3b341',
+    blue: '#6ca4f8', magenta: '#db61a2', cyan: '#2b7489', white: '#ffffff',
+    brightBlack: '#4d4d4d', brightRed: '#f78166', brightGreen: '#56d364',
+    brightYellow: '#e3b341', brightBlue: '#6ca4f8', brightMagenta: '#db61a2',
+    brightCyan: '#2b7489', brightWhite: '#ffffff',
+  },
   // render_chart joins rows with '\n'; xterm needs CRLF to return to column 0,
   // else every row cascades off the right edge (blank screen). convertEol maps
   // '\n' -> '\r\n' on write.
@@ -84,6 +102,7 @@ requestAnimationFrame(() => fit.fit());
 
 // --- player state -----------------------------------------------------------
 let chart = null;      // WasmChart, holding the loaded recording and its clock
+let current = null;    // the scenario playing
 let playing = true;
 let lastFrame = null;  // timestamp of the previous animation frame
 let endedAt = null;    // when playback reached the end, for the loop hold
@@ -92,7 +111,8 @@ let available = SCENARIOS;   // narrowed to scenarios with a present file at boo
 
 function newChart(sc) {
   // interval_secs is an i64 on the Rust side, which wasm-bindgen maps to BigInt.
-  return new WasmChart(BigInt(sc.interval), sc.tick, sc.heatmap, sc.tradeCap, sc.window, sc.id.toUpperCase());
+  // window 0: `fit_width` sizes it to the terminal before every frame.
+  return new WasmChart(BigInt(sc.interval), sc.tick, sc.heatmapCap, sc.tradeCap, 0, sc.id.toUpperCase());
 }
 
 function clock(secs) {
@@ -102,6 +122,9 @@ function clock(secs) {
 
 function paint() {
   const { cols, rows } = term;
+  // One candle per bar, as `finchart replay` does: a wider window would make the
+  // renderer merge candles into fewer bars.
+  chart.fit_width(cols);
   const frame = chart.render(cols, rows);
   // Home + clear-below, then the fresh frame (full repaint each tick).
   term.write('\x1b[H\x1b[2J' + frame);
@@ -115,8 +138,26 @@ function setSpeed(index) {
   if (chart) chart.set_speed(SPEEDS[i]);
 }
 
+function setHeatmap(on) {
+  if (chart) chart.set_heatmap(on);
+  els.heatmap.classList.toggle('active', on);
+  if (chart) paint();
+}
+
+// Where the loop restarts, and whether it has reached its end.
+function rewind() {
+  chart.seek(current.start ?? 0);
+  setFollow(true);
+  endedAt = null;
+}
+function atEnd() {
+  return chart.finished() || chart.position() >= (current.end ?? Infinity);
+}
+
 async function loadScenario(sc) {
+  current = sc;
   if (els.desc) els.desc.textContent = sc.desc || '';
+  els.cmd.textContent = sc.cmd || 'finchart';
   let text;
   try {
     const res = await fetch(asset(sc.file));
@@ -132,9 +173,8 @@ async function loadScenario(sc) {
   chart = newChart(sc);
   chart.load(text);
   setSpeed(SPEEDS.indexOf(sc.speed ?? 4));
-  endedAt = null;
-  setFollow(true);
-  paint();
+  rewind();
+  setHeatmap(sc.heatmap ?? true);
 }
 
 // --- animation loop ---------------------------------------------------------
@@ -145,16 +185,14 @@ function tick(now) {
   const dt = lastFrame === null ? 0 : Math.min((now - lastFrame) / 1000, MAX_FRAME_SECS);
   lastFrame = now;
   if (chart && playing) {
-    if (!chart.finished()) {
+    if (!atEnd()) {
       chart.advance(dt);
       paint();
     } else if (endedAt === null) {
       endedAt = now;
     } else if (now - endedAt >= LOOP_HOLD_MS) {
-      // Loop the demo: replay the recording from the top.
-      endedAt = null;
-      chart.restart();
-      setFollow(true);
+      // Loop the demo: back to the scenario's start.
+      rewind();
       paint();
     }
   }
@@ -181,6 +219,7 @@ els.zoomout.onclick = () => zoom(ZOOM_OUT);
 els.panl.onclick = () => pan(-PAN_STEP);
 els.panr.onclick = () => pan(PAN_STEP);
 els.follow.onclick = () => { setFollow(true); paint(); };
+els.heatmap.onclick = () => setHeatmap(!chart.heatmap());
 els.scenario.onchange = () => loadScenario(available[els.scenario.selectedIndex]);
 
 // Keyboard (captured by the terminal element).
@@ -192,6 +231,7 @@ term.attachCustomKeyEventHandler((e) => {
     case '+': case '=': zoom(ZOOM_IN); return false;
     case '-': case '_': zoom(ZOOM_OUT); return false;
     case 'f': case 'F': setFollow(true); paint(); return false;
+    case 'm': case 'M': setHeatmap(!chart.heatmap()); return false;
     default: return true;
   }
 });

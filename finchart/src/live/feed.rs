@@ -11,7 +11,6 @@ use market_core::{events, serialize_events, DepthConfig, EventConfig, LiveConfig
 
 const TICK_SIZE: f64 = 0.05;
 const INTERVAL: i64 = 60;
-const RECORD_TRADES: usize = 400;
 
 /// A fixed, deterministic synthetic event source config.
 fn feed_config() -> EventConfig {
@@ -39,12 +38,19 @@ fn feed_config() -> EventConfig {
     }
 }
 
+/// The same source with a different per-tick drift (the trend of the walk).
+fn with_drift(drift: f64) -> EventConfig {
+    let mut cfg = feed_config();
+    cfg.live.drift = drift;
+    cfg
+}
+
 /// Collect events spanning `trades` trades (the seeding snapshot plus the
 /// interleaved depth/heartbeat events come along for free).
-fn collect_events(trades: usize) -> Vec<MarketEvent> {
+fn collect_events(cfg: &EventConfig, trades: usize) -> Vec<MarketEvent> {
     let mut out = Vec::new();
     let mut seen = 0;
-    for ev in events(&feed_config()) {
+    for ev in events(cfg) {
         let is_trade = matches!(ev, MarketEvent::Trade(_));
         out.push(ev);
         if is_trade {
@@ -63,15 +69,17 @@ pub(crate) fn header() -> String {
     format!("# finchart interval={INTERVAL} tick={TICK_SIZE}\n")
 }
 
-/// Record the synthetic event stream to `path` (one event per line); returns the
-/// number of events written.
-pub(crate) fn record(path: &Path) -> io::Result<usize> {
+/// Record `trades` trades of the synthetic event stream to `path` (one event per
+/// line), with the default trend unless `drift` is given; returns the number of
+/// events written.
+pub(crate) fn record(path: &Path, trades: usize, drift: Option<f64>) -> io::Result<usize> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)?;
         }
     }
-    let evs = collect_events(RECORD_TRADES);
+    let cfg = drift.map_or_else(feed_config, with_drift);
+    let evs = collect_events(&cfg, trades);
     fs::write(path, header() + &serialize_events(&evs))?;
     Ok(evs.len())
 }
@@ -93,7 +101,7 @@ mod tests {
 
     #[test]
     fn recorded_then_replayed_matches_direct_fold() {
-        let evs = collect_events(300);
+        let evs = collect_events(&feed_config(), 300);
         // Round-trip through the text format and re-fold.
         let parsed = parse_events(&serialize_events(&evs));
         assert_eq!(fold(&evs), fold(&parsed));
@@ -104,16 +112,44 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("finchart_header_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("events.txt");
-        record(&file).unwrap();
+        record(&file, 400, None).unwrap();
 
         // No flags: interval and tick must come from the header.
         let mut player = Player::open(&file, None, None, None, true).unwrap();
         player.seek(player.duration());
-        let direct = fold(&collect_events(RECORD_TRADES));
+        let direct = fold(&collect_events(&feed_config(), 400));
         assert_eq!(player.state().series(), direct.series());
         assert_eq!(player.state().book(), direct.book());
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn drift_changes_only_the_trend() {
+        let flat = collect_events(&with_drift(0.0), 600);
+        let default = collect_events(&feed_config(), 600);
+        // The depth around the price differs with the path, but the trades don't.
+        let trades = |evs: &[MarketEvent]| {
+            evs.iter()
+                .filter(|e| matches!(e, MarketEvent::Trade(_)))
+                .count()
+        };
+        assert_eq!(trades(&flat), 600);
+        assert_eq!(trades(&default), 600);
+        let last_price = |evs: &[MarketEvent]| {
+            evs.iter()
+                .rev()
+                .find_map(|e| match e {
+                    MarketEvent::Trade(t) => Some(t.price),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // Both walks take the same random steps, so they part by the trend alone:
+        // 600 ticks of 0.0002 compound to about 12.7%.
+        let ratio = last_price(&default) / last_price(&flat);
+        assert!((1.10..1.15).contains(&ratio), "ratio {ratio}");
+        assert!((last_price(&flat) - 100.0).abs() < 10.0);
     }
 
     #[test]
@@ -122,19 +158,19 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("events.txt");
 
-        let n = record(&file).unwrap();
+        let n = record(&file, 50, None).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.starts_with(&header()), "missing header");
         let events = parse_events(&text);
         assert_eq!(events.len(), n);
-        assert_eq!(events, collect_events(RECORD_TRADES));
+        assert_eq!(events, collect_events(&feed_config(), 50));
 
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn collect_events_starts_with_seed_and_covers_requested_trades() {
-        let evs = collect_events(50);
+        let evs = collect_events(&feed_config(), 50);
         assert!(matches!(evs[0], market_core::MarketEvent::DepthSnapshot(_)));
         let trades = evs
             .iter()

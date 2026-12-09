@@ -49,7 +49,7 @@ finchart replay FILE --at 1:28          # print one frame (also when piped: plai
 finchart snapshot live artifacts/live   # deterministic before/mid/after frames
 FINCHART_BLESS=1 cargo test -p finchart golden   # re-bless golden fixtures after an intended visual change (then review git diff)
 finchart scenario sweep artifacts/scenario  # heatmap scenario (ask-wall, bid-wall, ask-wall-pulled, bid-wall-pulled, sweep, bid-reload)
-finchart record artifacts/feed/events.txt   # record the synthetic MarketEvent stream (with a `# finchart interval= tick=` header)
+finchart record artifacts/feed/events.txt   # record the synthetic MarketEvent stream (with a `# finchart interval= tick=` header; --trades N, --drift D)
 cargo run -p examples-matching-engine -- --replay artifacts/feed/events.txt   # offline: replay an event file through the gRPC adapter (no engine)
 cargo run -p examples-matching-engine -- --endpoint http://host:50051 --symbol BTCUSD  # live: connect to the matching engine (needs a running server)
 docs/media/render.sh                    # re-record the README GIFs/PNGs from docs/media/*.tape (needs vhs + ffmpeg)
@@ -240,8 +240,15 @@ gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
   interprets the ANSI natively), fetches a recorded `web/scenarios/*.txt`, and plays it
   on the recording's own clock: `WasmChart::load` + `advance(wall_secs)` move a
   position by wall time × speed (0.25–64×, as `finchart replay`) and fold events up
-  to it, so the pace is independent of frame rate and event density; the page holds
-  the last frame, then `restart`s. Pan/zoom/follow as before. **Recorded replay only — no backend, no
+  to it, so the pace is independent of frame rate and event density. The page is
+  meant to match the README GIFs: each scenario plays a `start`–`end` stretch
+  (`seek(secs)` = `--start`), holds the last frame 3 s and loops; `fit_width(cols)`
+  sizes the window like `player::follow_window` (`(cols − 26) / 3`, one candle per
+  bar, no LOD); `set_heatmap` gates drawing (per-scenario default, `m`/button); the
+  xterm theme is GitHub Dark (the tapes' theme); the status line mirrors
+  `Player::status` (speed, position, CVD). It plays sweep, crisis and
+  `synthetic.txt` (`record --trades 2400 --drift 0`); `baseline.txt` and
+  `normal_market.txt` stay for golden tests. Pan/zoom/follow as before. **Recorded replay only — no backend, no
   live feed, no Canvas/WebGPU** (the terminal backend shown in a browser emulator).
   Cores stay pure and WASM-safe; nothing existing changed. The logic is host-testable
   via the crate's `rlib` (`cargo test -p finchart-web`). `WasmChart` also offers

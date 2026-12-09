@@ -24,6 +24,10 @@ const DEFAULT_WINDOW: usize = 120;
 /// Playback speed range, the same as `finchart replay`'s.
 const MIN_SPEED: f64 = 0.25;
 const MAX_SPEED: f64 = 64.0;
+/// Columns taken by the price gutter and depth ladder, and the smallest window,
+/// for fitting the window to a width: the same rule as `finchart replay`.
+const CHROME_COLS: usize = 26;
+const MIN_FIT_WINDOW: usize = 10;
 
 /// An interactive chart driven by streamed `MarketEvent` text lines.
 ///
@@ -43,6 +47,8 @@ pub struct WasmChart {
     annotations: Vec<Annotation>,
     symbol: String,
     trades: usize,
+    /// Draw the liquidity heatmap (it is recorded either way).
+    show_heatmap: bool,
     // Retained so `reset` can rebuild an identical fresh state.
     interval_secs: i64,
     tick_size: f64,
@@ -86,6 +92,7 @@ impl WasmChart {
             annotations: Vec::new(),
             symbol,
             trades: 0,
+            show_heatmap: true,
             interval_secs,
             tick_size,
             heatmap_capacity,
@@ -106,6 +113,15 @@ impl WasmChart {
     pub fn load(&mut self, text: &str) {
         self.events = parse_events(text);
         self.restart();
+    }
+
+    /// Show the recording as it stood `secs` after its first event (clamped to
+    /// the recording), rebuilding the chart from the start.
+    pub fn seek(&mut self, secs: f64) {
+        self.reset();
+        self.applied = 0;
+        self.position = secs.clamp(0.0, self.duration());
+        self.fold_to_position();
     }
 
     /// Rewind the loaded recording to its start, rebuilding the chart.
@@ -234,6 +250,24 @@ impl WasmChart {
         self.annotations.clear();
     }
 
+    /// Size the follow window to a terminal `cols` wide so every candle gets its
+    /// own bar: `(cols − 26) / 3`, at least 10, as `finchart replay` does. A fixed
+    /// window wider than that makes the renderer merge candles into fewer bars.
+    pub fn fit_width(&mut self, cols: usize) {
+        self.window = (cols.saturating_sub(CHROME_COLS) / 3).max(MIN_FIT_WINDOW);
+    }
+
+    /// Draw the liquidity heatmap behind the bars, or not. Only drawing changes;
+    /// the heatmap keeps recording, so turning it back on shows the full history.
+    pub fn set_heatmap(&mut self, on: bool) {
+        self.show_heatmap = on;
+    }
+
+    /// Whether the heatmap is drawn.
+    pub fn heatmap(&self) -> bool {
+        self.show_heatmap
+    }
+
     /// Resume tailing the newest candle.
     pub fn follow(&mut self) {
         self.following = true;
@@ -303,6 +337,7 @@ impl WasmChart {
         let heatmap = self
             .state
             .heatmap()
+            .filter(|_| self.show_heatmap)
             .map(|h| HeatmapView::from_heatmap(h, lo, hi));
 
         let to_tuples = |side| {
@@ -343,18 +378,33 @@ impl WasmChart {
     }
 
     /// Compact status line: symbol, trade count, BBO/spread, CVD.
+    /// The status-line title, in the shape of `finchart replay`'s: where the
+    /// playback is and the session's cumulative delta. Bid, ask and spread are
+    /// left to the depth ladder, so the line fits with the heatmap legend.
     fn status_line(&self) -> String {
-        let book = match (self.state.best_bid(), self.state.best_ask()) {
-            (Some(b), Some(a)) => format!("bid {b:.2} ask {a:.2} spr {:.2}", a - b),
-            _ => "bid — ask —".to_string(),
-        };
         format!(
-            "finchart · {} · trades {} · {} · CVD {:+.0}",
+            "finchart · {} · {}× {}/{} · CVD {:+.0}",
             self.symbol,
-            self.trades,
-            book,
+            fmt_speed(self.speed),
+            clock(self.position),
+            clock(self.duration()),
             self.state.cumulative_delta(),
         )
+    }
+}
+
+/// `m:ss`, as `finchart replay` prints it.
+fn clock(secs: f64) -> String {
+    let s = secs.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// `4` for whole speeds, `0.5` otherwise.
+fn fmt_speed(speed: f64) -> String {
+    if speed.fract() == 0.0 {
+        format!("{speed:.0}")
+    } else {
+        format!("{speed}")
     }
 }
 
@@ -625,6 +675,132 @@ mod tests {
         assert_eq!(c.speed(), 64.0);
         c.set_speed(0.0);
         assert_eq!(c.speed(), 0.25);
+    }
+
+    // --- presentation: window, seek, heatmap, status -------------------------
+
+    /// The "N candles → M bars" counts from a plain frame's status line.
+    fn candles_and_bars(frame: &str) -> (usize, usize) {
+        let status = frame.lines().next().unwrap();
+        let words: Vec<&str> = status.split_whitespace().collect();
+        let at = words
+            .iter()
+            .position(|w| *w == "candles")
+            .expect("candle count");
+        (
+            words[at - 1].parse().unwrap(),
+            words[at + 2].parse().unwrap(),
+        )
+    }
+
+    #[test]
+    fn fit_width_gives_every_candle_its_own_bar() {
+        let mut c = chart();
+        c.load(&recording(100));
+        c.set_speed(64.0);
+        c.advance(1000.0);
+        for cols in [100, 134, 200] {
+            c.fit_width(cols);
+            let (candles, bars) = candles_and_bars(&c.render_with(cols, 30, ColorMode::Plain));
+            // The same rule as `finchart replay`: (cols − 26) / 3 candles.
+            assert_eq!(candles, (cols - 26) / 3, "at {cols} cols");
+            assert_eq!(bars, candles, "aggregated at {cols} cols");
+        }
+    }
+
+    #[test]
+    fn fit_width_keeps_a_minimum_window() {
+        let mut c = chart();
+        c.load(&recording(100));
+        c.set_speed(64.0);
+        c.advance(1000.0);
+        c.fit_width(30);
+        assert_eq!(c.visible_candles(), 10);
+    }
+
+    #[test]
+    fn seek_shows_the_state_at_that_moment() {
+        let mut played = chart();
+        played.load(&recording(10));
+        played.set_speed(1.0);
+        played.advance(300.0);
+
+        let mut sought = chart();
+        sought.load(&recording(10));
+        sought.seek(300.0);
+        assert_eq!(sought.position(), 300.0);
+        assert_eq!(sought.series_len(), played.series_len());
+        assert_eq!(sought.trade_count(), played.trade_count());
+        assert_eq!(
+            sought.render_with(120, 30, ColorMode::Plain),
+            played.render_with(120, 30, ColorMode::Plain)
+        );
+    }
+
+    #[test]
+    fn seek_goes_back_and_playback_continues_from_there() {
+        let mut c = chart();
+        c.load(&recording(10));
+        c.seek(500.0);
+        c.seek(120.0);
+        assert_eq!(c.series_len(), 3);
+        c.set_speed(1.0);
+        c.advance(60.0);
+        assert_eq!(c.position(), 180.0);
+        assert_eq!(c.series_len(), 4);
+    }
+
+    #[test]
+    fn seek_is_clamped_to_the_recording() {
+        let mut c = chart();
+        c.load(&recording(5));
+        c.seek(-10.0);
+        assert_eq!(c.position(), 0.0);
+        c.seek(1e9);
+        assert_eq!(c.position(), c.duration());
+        assert!(c.finished());
+    }
+
+    /// A recording with a book, so the heatmap has something to draw.
+    fn with_book(minutes: i64) -> String {
+        let mut text = String::new();
+        for i in 0..minutes {
+            let ts = 1000 + i * 60;
+            text.push_str(&format!("S {ts} 99.95:40;99.9:60|100.05:50;100.1:30\n"));
+            text.push_str(&format!("T {ts} 100.0 1 B\nH {ts}\n"));
+        }
+        text
+    }
+
+    #[test]
+    fn the_heatmap_can_be_turned_off_and_on() {
+        let mut c = chart();
+        c.load(&with_book(5));
+        c.seek(1e9);
+        assert!(c.heatmap(), "on by default");
+        let on = c.render_with(134, 30, ColorMode::Plain);
+        assert!(on.lines().next().unwrap().contains("heatmap bid/ask"));
+        c.set_heatmap(false);
+        assert!(!c.heatmap());
+        let off = c.render_with(134, 30, ColorMode::Plain);
+        assert!(!off.lines().next().unwrap().contains("heatmap"));
+        assert_eq!(c.series_len(), 5, "toggling does not touch the state");
+    }
+
+    #[test]
+    fn the_status_line_shows_speed_position_and_fits_with_the_legend() {
+        let mut c = WasmChart::new(1, 0.01, 64, 32, 0, "LARGE-BUY-SWEEP".to_string());
+        c.load(&with_book(5));
+        c.set_speed(4.0);
+        c.seek(84.0);
+        c.fit_width(134);
+        let frame = c.render_with(134, 30, ColorMode::Plain);
+        let status = frame.lines().next().unwrap();
+        assert!(
+            status.starts_with("finchart · LARGE-BUY-SWEEP · 4× 1:24/4:00 · CVD "),
+            "{status}"
+        );
+        assert!(status.trim_end().ends_with("heatmap bid/ask"), "{status}");
     }
 
     #[test]

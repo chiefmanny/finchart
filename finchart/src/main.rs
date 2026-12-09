@@ -52,8 +52,12 @@ fn run(command: Command) -> io::Result<()> {
         Command::Browse => browse::run()?,
         Command::Bench => bench::run(),
         Command::Replay(args) => replay(args)?,
-        Command::Record { file } => {
-            let n = live::feed::record(&file)?;
+        Command::Record {
+            file,
+            trades,
+            drift,
+        } => {
+            let n = live::feed::record(&file, trades, drift)?;
             println!("recorded {n} events to {}", file.display());
         }
         Command::Snapshot { kind, dir } => {

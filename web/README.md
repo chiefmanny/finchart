@@ -36,25 +36,37 @@ python3 -m http.server --directory .         # serve (WASM won't load from file:
 # open http://localhost:8000
 ```
 
-Controls: scenario switcher, play/pause, speed. Pan `← →`, zoom `+ −` / mouse
-wheel, `f` to follow the live edge.
+Controls: scenario switcher, play/pause, speed, heatmap on/off. Pan `← →`, zoom
+`+ −` / mouse wheel, `f` to follow the live edge, `m` to toggle the heatmap.
 
-Playback runs on the recording's own timestamps, like `finchart replay`: speed is
-recorded seconds per second (0.25× to 64×), so the pace is the same on any display.
-Each scenario opens at a speed that suits it (32× for the one-minute synthetic
-candles, 4× for the one-second engine sessions). At the end the last frame stays up
-for three seconds before the recording loops.
+The page is meant to look like the README recordings (`docs/media/*.tape`), and
+the title bar shows the `finchart replay` command each view matches:
+
+- **Playback runs on the recording's own timestamps**, like `finchart replay`.
+  Speed is recorded seconds per second (0.25× to 64×), so the pace is the same on
+  any display.
+- **Each scenario plays one stretch of its recording.** It opens at `start` with
+  everything before it already on screen (`--start`), plays to `end`, holds the
+  last frame for three seconds and loops.
+- **Every candle gets its own bar.** The window is sized to the terminal's
+  width, `(cols − 26) / 3` candles, as in `finchart replay`.
+- **The colors are the GitHub Dark theme** the recordings were made in.
 
 ## Scenarios
 
-| File | Source | What to watch |
-|---|---|---|
-| `baseline.txt` | `finchart record` (seeded synthetic feed) | a steady two-sided reference market |
-| `normal_market.txt` | matching-engine recording, 3 min | an ordinary session for comparison |
-| `large_buy_sweep.txt` | matching-engine recording, 3 min | a 10,000-share buy ~70 s in; the book refills, the price does not return |
-| `liquidity_crisis.txt` | matching-engine recording, 3 min | resting depth withdraws, then buying runs through the gap and the ask side empties |
+The page plays three of the files here:
 
-The three engine sessions were recorded from a separate C++ price-time-priority
+| File | Source | Plays | What to watch |
+|---|---|---|---|
+| `large_buy_sweep.txt` | matching-engine recording, 3 min | 0:50–1:45 at 4×, heatmap on | a 10,000-share buy at 1:10; the book refills, the price does not return |
+| `liquidity_crisis.txt` | matching-engine recording, 3 min | 2:05–end at 4×, heatmap on | resting depth withdraws, then buying runs through the gap and the ask side empties |
+| `synthetic.txt` | `finchart record --trades 2400 --drift 0` | 36:00–end at 32×, heatmap off | the seeded feed `finchart live` uses, as 80 one-minute candles without its trend |
+
+Two more stay in the repository for the golden tests and the README's examples,
+but not on the page: `normal_market.txt`, a quiet engine session for comparison,
+and `baseline.txt`, the 400-trade default of `finchart record`.
+
+The engine sessions were recorded from a separate C++ price-time-priority
 matching engine with simulated participants (symbol `AAPL`, 1 s candles, 0.01
 tick) through `examples-matching-engine --record`. They are ordinary
 `MarketEvent` files, so they replay identically on every visit.
@@ -68,14 +80,17 @@ it with the helper (needs a reachable engine):
 
 Press `q` in the chart to stop; the file flushes on quit. Then add an entry to the
 `SCENARIOS` array in `main.js` (entries whose file is missing are skipped). The
-recorded prices/sizes are replay-parameter agnostic; only an entry's `interval` /
-`tick` / `heatmap` / `window` affect how the browser buckets candles. The
+recorded prices/sizes are replay-parameter agnostic; an entry's `interval` /
+`tick` set how the browser buckets candles, and `start` / `end` / `speed` /
+`heatmap` how it plays. The
 `finchart scenario` structures (walls/sweeps) are snapshot-only — their
 candle line is decorative, not trade-driven — so they are not browser scenarios.
 
-A fresh synthetic baseline comes from:
+The synthetic files come from the seeded feed, so these reproduce them byte for
+byte:
 
 ```bash
+cargo run --release -p finchart -- record web/scenarios/synthetic.txt --trades 2400 --drift 0
 cargo run --release -p finchart -- record web/scenarios/baseline.txt
 ```
 

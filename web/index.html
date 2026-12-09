@@ -34,7 +34,8 @@
     .dot { width: 12px; height: 12px; border-radius: 50%; }
     .dot.r { background: #ff5f56; } .dot.y { background: #ffbd2e; } .dot.g { background: #27c93f; }
     .titlebar .name { margin-left: 8px; color: #8b949e; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
-    .term-host { padding: 10px; background: var(--bg); }
+    /* The terminal's own background (GitHub Dark), so the padding blends in. */
+    .term-host { padding: 10px; background: #101216; }
     #term { width: 100%; height: 62vh; min-height: 380px; }
     .controls {
       display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
@@ -63,7 +64,7 @@
   <div class="window">
     <div class="titlebar">
       <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-      <span class="name">finchart — matching-engine replay</span>
+      <span class="name">$ <span id="cmd">finchart</span></span>
     </div>
     <div class="term-host"><div id="term"></div></div>
     <div class="controls">
@@ -85,11 +86,12 @@
         <button id="panl">◀ Pan</button>
         <button id="panr">Pan ▶</button>
         <button id="follow" class="active">Follow ●</button>
+        <button id="heatmap">Heatmap</button>
       </div>
     </div>
   </div>
 
-  <div class="hint">keys: ← → pan · + − zoom · f follow · mouse wheel zoom · <a href="https://github.com/chiefmanny/finchart">source on GitHub</a></div>
+  <div class="hint">keys: ← → pan · + − zoom · f follow · m heatmap · mouse wheel zoom · <a href="https://github.com/chiefmanny/finchart">source on GitHub</a></div>
 
   <script type="module" src="./main.js"></script>
 </body>

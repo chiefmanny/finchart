@@ -6,7 +6,26 @@ may change the library API and command-line flags.
 
 ## [Unreleased]
 
+### Added
+
+- `finchart record --trades N --drift D`: record a longer stretch of the synthetic
+  feed, and choose its trend (`--drift 0` for a market without one). The defaults
+  are unchanged.
+
 ### Changed
+
+- The browser demo now looks like the README recordings:
+  - Each candle gets its own bar. The window used to be fixed at 60 candles, which
+    merged pairs of candles into one bar at the page's usual width.
+  - The colors are the GitHub Dark theme the recordings use.
+  - Each example plays the stretch where something happens, starting with history
+    on screen.
+  - The status line shows the speed and position instead of bid/ask/spread, so
+    the heatmap legend is no longer cut off.
+  - A Heatmap button (and the `m` key) turns the heatmap on and off.
+- The demo's examples are the large buy sweep, the liquidity crisis and a new
+  80-candle synthetic market. The quiet "Normal market" and 13-candle "Baseline"
+  recordings are no longer on the page.
 
 - The browser demo opens on the large-buy-sweep recording (three minutes of a
   matching engine absorbing a 10,000-share buy) instead of the short synthetic
