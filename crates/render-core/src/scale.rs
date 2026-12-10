@@ -12,6 +12,7 @@ pub struct PriceScale {
 }
 
 impl PriceScale {
+    /// A scale mapping `[price_min, price_max]` onto `rows` rows (top row = max).
     pub fn new(price_min: f64, price_max: f64, rows: usize) -> Self {
         Self {
             price_min,
@@ -61,6 +62,7 @@ pub struct TimeScale {
 }
 
 impl TimeScale {
+    /// A scale mapping `count` candles from `start_index` onto `cols` columns.
     pub fn new(start_index: usize, count: usize, cols: usize) -> Self {
         Self {
             start_index,

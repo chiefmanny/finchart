@@ -4,7 +4,7 @@
 
 use crate::pb::{FillNotification, Level2Response, PriceLevelData};
 use crate::translate::{fill_to_trade, level2_to_snapshot};
-use market_core::{CandleSeries, ChartState, MarketEvent};
+use finchart_market::{CandleSeries, ChartState, MarketEvent};
 
 fn state() -> ChartState {
     ChartState::from_history(CandleSeries::new(), 60, 0.05, Some(32), 16)

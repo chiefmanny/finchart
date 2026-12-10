@@ -49,13 +49,13 @@ discussion first.
    `round(price / tick_size)` as `i64`, never by `f64`.
 7. **Zero dependencies in the three core crates.** Third-party crates live only
    in the binaries and the WASM wrapper (see the table above). `cargo tree -p
-   market-core` should list nothing but the workspace.
+   finchart-market` should list nothing but the workspace.
 
 ## Where changes go
 
 **A new data source** (a file format, an exchange, a simulator). Write a function
 or iterator that yields `MarketEvent`s and fold them with `ChartState::apply` (or
-`replay_events` for a slice). `market_core::synth::events` and
+`replay_events` for a slice). `finchart_market::synth::events` and
 `examples-matching-engine/src/translate.rs` are the two existing examples. Keep
 the translation pure and unit-tested, and keep the source's own dependencies out
 of the core crates. A source with heavy dependencies belongs in its own binary,

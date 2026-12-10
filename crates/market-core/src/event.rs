@@ -10,6 +10,7 @@ use crate::live::{Side, Tick};
 
 /// A single neutral market event.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum MarketEvent {
     /// An executed trade.
     Trade(Tick),
@@ -18,7 +19,11 @@ pub enum MarketEvent {
     /// A single level update (`size == 0` deletes).
     DepthUpdate(DepthUpdate),
     /// A time tick: advances heatmap recording / recency. No book change.
-    Heartbeat { ts: i64 },
+    /// A time tick with no market data: advances the candle clock (flat candles for quiet intervals) and records a heatmap column.
+    Heartbeat {
+        /// Time of the tick (epoch seconds).
+        ts: i64,
+    },
 }
 
 impl MarketEvent {

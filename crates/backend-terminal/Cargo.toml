@@ -1,11 +1,17 @@
 [package]
-name = "backend-terminal"
+name = "finchart-terminal"
+description = "Terminal renderer for finchart: OHLC/candle charts with volume, order-flow delta, a depth ladder and a liquidity heatmap, as text, ANSI or a cell grid"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/finchart-terminal"
+readme = "README.md"
+keywords = ["trading", "charting", "terminal", "tui", "order-flow"]
+categories = ["finance", "visualization", "command-line-interface"]
 
 [dependencies]
-market-core.workspace = true
-render-core.workspace = true
+finchart-market.workspace = true
+finchart-render.workspace = true

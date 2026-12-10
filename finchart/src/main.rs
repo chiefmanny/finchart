@@ -20,8 +20,8 @@ use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use backend_terminal::ColorMode;
 use cli::{Command, ReplayArgs, SnapshotKind};
+use finchart_terminal::ColorMode;
 use player::Player;
 use tail::Tail;
 

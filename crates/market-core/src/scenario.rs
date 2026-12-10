@@ -11,6 +11,7 @@ use crate::rng::SplitMix64;
 
 /// A market-structure scenario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ScenarioKind {
     /// A large persistent ask wall above the mid.
     StaticAskWall,
@@ -26,11 +27,43 @@ pub enum ScenarioKind {
     BidReload,
 }
 
+impl ScenarioKind {
+    /// Every scenario, in display order.
+    pub const ALL: [ScenarioKind; 6] = [
+        ScenarioKind::StaticAskWall,
+        ScenarioKind::StaticBidWall,
+        ScenarioKind::AskWallPulled,
+        ScenarioKind::BidWallPulled,
+        ScenarioKind::SweepAsk,
+        ScenarioKind::BidReload,
+    ];
+
+    /// The short name used on the command line (`sweep`, `ask-wall`, …).
+    pub fn name(self) -> &'static str {
+        match self {
+            ScenarioKind::StaticAskWall => "ask-wall",
+            ScenarioKind::StaticBidWall => "bid-wall",
+            ScenarioKind::AskWallPulled => "ask-wall-pulled",
+            ScenarioKind::BidWallPulled => "bid-wall-pulled",
+            ScenarioKind::SweepAsk => "sweep",
+            ScenarioKind::BidReload => "bid-reload",
+        }
+    }
+
+    /// The scenario with this [`name`](Self::name), if any.
+    pub fn from_name(name: &str) -> Option<ScenarioKind> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+}
+
 /// Parameters for [`scenario`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScenarioConfig {
+    /// Which scenario to build.
     pub kind: ScenarioKind,
+    /// Seed for the deterministic jitter.
     pub seed: u64,
+    /// Price tick size of the book.
     pub tick_size: f64,
     /// Ladder levels per side.
     pub levels: usize,
@@ -44,15 +77,20 @@ pub struct ScenarioConfig {
     pub wall_size: f64,
     /// Offset (ticks from mid) where the wall / reload level sits (1..=levels).
     pub wall_offset: usize,
+    /// Time of the first step (epoch seconds).
     pub start_ts: i64,
 }
 
 /// One time bucket of a scenario: the book at that instant plus executed trades.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScenarioStep {
+    /// Step time (epoch seconds).
     pub ts: i64,
+    /// Mid price at this step.
     pub mid: f64,
+    /// The full book at this step.
     pub snapshot: DepthSnapshot,
+    /// Trades executed during this step.
     pub trades: Vec<Tick>,
 }
 
@@ -158,6 +196,17 @@ fn set_wall(side: &mut [DepthLevel], offset: usize, size: f64) {
 mod tests {
     use super::*;
     use crate::live::Side;
+
+    #[test]
+    fn every_kind_round_trips_through_its_name() {
+        assert_eq!(ScenarioKind::ALL.len(), 6);
+        for kind in ScenarioKind::ALL {
+            assert_eq!(ScenarioKind::from_name(kind.name()), Some(kind));
+        }
+        assert_eq!(ScenarioKind::SweepAsk.name(), "sweep");
+        assert_eq!(ScenarioKind::StaticAskWall.name(), "ask-wall");
+        assert_eq!(ScenarioKind::from_name("bogus"), None);
+    }
 
     fn cfg(kind: ScenarioKind) -> ScenarioConfig {
         ScenarioConfig {

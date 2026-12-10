@@ -2,7 +2,7 @@
 //! `CandleSeries` and borrow just those columns (zero copy), plus the visible
 //! price extent that the price scale autoscales to.
 
-use market_core::CandleSeries;
+use finchart_market::{CandleSeries, RangeSummary};
 
 /// Smallest window the user can zoom into, so candles never collapse to nothing.
 pub const MIN_CANDLES: usize = 8;
@@ -10,11 +10,14 @@ pub const MIN_CANDLES: usize = 8;
 /// A visible window over a series, as a half-open index range `[start, end)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Viewport {
+    /// First visible candle index (inclusive).
     pub start_index: usize,
+    /// End of the visible range (exclusive).
     pub end_index: usize,
 }
 
 impl Viewport {
+    /// The candles `start_index..end_index` (an inverted range is empty).
     pub fn new(start_index: usize, end_index: usize) -> Self {
         Self {
             start_index,
@@ -85,17 +88,34 @@ impl Viewport {
     }
 }
 
+/// Runs of at least this many candles are summarized from the series' range
+/// index; shorter runs are scanned (cheaper, and bit-identical sums).
+pub(crate) const INDEX_MIN_SPAN: usize = 256;
+
 /// A zero-copy borrow of the visible candle columns.
 #[derive(Debug, Clone, Copy)]
 pub struct CulledView<'a> {
+    /// Candle open times.
     pub ts: &'a [i64],
+    /// Opens.
     pub open: &'a [f64],
+    /// Highs.
     pub high: &'a [f64],
+    /// Lows.
     pub low: &'a [f64],
+    /// Closes.
     pub close: &'a [f64],
+    /// Volumes.
     pub volume: &'a [f64],
+    /// Aggressive buy volumes.
     pub buy: &'a [f64],
+    /// Aggressive sell volumes.
     pub sell: &'a [f64],
+    /// The series this view was culled from and the index of its first candle,
+    /// so long runs are summarized from the series' range index
+    /// ([`CandleSeries::range_summary`]) instead of scanned. [`cull`] sets it; a
+    /// hand-built view may leave it `None` (every query scans).
+    pub source: Option<(&'a CandleSeries, usize)>,
 }
 
 impl CulledView<'_> {
@@ -116,9 +136,33 @@ impl CulledView<'_> {
         if self.is_empty() {
             return None;
         }
-        let min = self.low.iter().copied().fold(f64::INFINITY, f64::min);
-        let max = self.high.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        Some((min, max))
+        let r = self.summary(0, self.len());
+        Some((r.low, r.high))
+    }
+
+    /// The extremes and volume totals of visible candles `start..end` (indices
+    /// into this view). Long runs read the series' range index when the view
+    /// knows its source (lows/highs exact, sums to the last bits); short runs
+    /// and hand-built views scan.
+    pub fn summary(&self, start: usize, end: usize) -> RangeSummary {
+        let end = end.min(self.len());
+        if start >= end {
+            return RangeSummary::EMPTY;
+        }
+        if let Some((series, offset)) = self.source {
+            if end - start >= INDEX_MIN_SPAN {
+                return series.range_summary(offset + start, offset + end);
+            }
+        }
+        let mut r = RangeSummary::EMPTY;
+        for i in start..end {
+            r.low = r.low.min(self.low[i]);
+            r.high = r.high.max(self.high[i]);
+            r.volume += self.volume[i];
+            r.buy_volume += self.buy[i];
+            r.sell_volume += self.sell[i];
+        }
+        r
     }
 }
 
@@ -136,16 +180,17 @@ pub fn cull<'a>(series: &'a CandleSeries, vp: &Viewport) -> CulledView<'a> {
         close: &series.close()[r.clone()],
         volume: &series.volume()[r.clone()],
         buy: &series.buy_volume()[r.clone()],
-        sell: &series.sell_volume()[r],
+        sell: &series.sell_volume()[r.clone()],
+        source: Some((series, r.start)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use market_core::{generate, GenConfig};
+    use finchart_market::{generate, GenConfig};
 
-    fn series(count: usize) -> market_core::CandleSeries {
+    fn series(count: usize) -> finchart_market::CandleSeries {
         generate(&GenConfig {
             seed: 1,
             count,
@@ -211,9 +256,9 @@ mod tests {
 
     #[test]
     fn price_extent_tracks_visible_slice_only() {
-        let mut s = market_core::CandleSeries::new();
+        let mut s = finchart_market::CandleSeries::new();
         // Tall candle outside the viewport; short candles inside it.
-        s.push(market_core::Candle {
+        s.push(finchart_market::Candle {
             ts: 0,
             open: 1.0,
             high: 999.0,
@@ -221,7 +266,7 @@ mod tests {
             close: 1.0,
             volume: 0.0,
         });
-        s.push(market_core::Candle {
+        s.push(finchart_market::Candle {
             ts: 1,
             open: 10.0,
             high: 12.0,
@@ -229,7 +274,7 @@ mod tests {
             close: 11.0,
             volume: 0.0,
         });
-        s.push(market_core::Candle {
+        s.push(finchart_market::Candle {
             ts: 2,
             open: 11.0,
             high: 15.0,

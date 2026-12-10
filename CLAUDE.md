@@ -19,15 +19,18 @@ market-structure scenarios, and executed-trade markers), **Feed Adapter V1**
 (a source-agnostic `MarketEvent` ingestion boundary + `ChartState` sink, a
 synthetic event source, and deterministic event record/replay), **Matching
 Engine Adapter V1** (an isolated `examples-matching-engine` gRPC adapter that
-translates the external matching engine's streams into `MarketEvent`s), and
+translates the external matching engine's streams into `MarketEvent`s),
 **Web Showcase V1** (the engine compiled to WebAssembly via the `finchart-web`
 crate, replaying recorded scenarios in a browser xterm.js terminal — the `web/`
-static front-end). See
+static front-end), and **Library Readiness V1** (a stable `ChartOptions` API,
+configurable price precision, a public cell grid + `finchart-ratatui` widget, a
+range index for zoomed-out frames, replay seek checkpoints, crates.io prep). See
 `docs/mvp.md`, `docs/mvp-implementation-plan.md`,
 `docs/terminal-renderer-v2-plan.md`, `docs/live-replay-plan.md`,
 `docs/order-flow-v1-plan.md`, `docs/depth-v1-plan.md`, `docs/heatmap-v1-plan.md`,
 `docs/heatmap-v1.1-plan.md`, `docs/feed-adapter-v1-plan.md`,
-`docs/matching-engine-adapter-v1-plan.md`, and `docs/web-showcase-v1-plan.md`.
+`docs/matching-engine-adapter-v1-plan.md`, `docs/web-showcase-v1-plan.md`, and
+`docs/library-readiness-v1-plan.md`.
 
 The broader vision (trades, order-book depth, footprint/heatmap, Canvas/WebGPU
 backends, live feeds) is described in `README.md` / `docs/research.md` but is
@@ -54,6 +57,7 @@ cargo run -p examples-matching-engine -- --replay artifacts/feed/events.txt   # 
 cargo run -p examples-matching-engine -- --endpoint http://host:50051 --symbol BTCUSD  # live: connect to the matching engine (needs a running server)
 docs/media/render.sh                    # re-record the README GIFs/PNGs from docs/media/*.tape (needs vhs + ffmpeg)
 cargo test -p finchart-web              # host unit tests for the WASM chart binding (no wasm needed)
+cargo run -p finchart-ratatui --example basic   # the chart as a ratatui widget in a bordered block
 ./web/build.sh                          # build the WASM bundle -> web/pkg (needs wasm-pack + wasm32 target)
 python3 -m http.server --directory web  # serve the browser demo at http://localhost:8000
 finchart bench                          # demo chart + 10k/100k/1M benchmark table
@@ -63,12 +67,19 @@ cargo clippy --workspace --all-targets  # lint (keep clean)
 #   -> .github/workflows/release.yml (cargo-dist; config in dist-workspace.toml; `dist plan` to preview,
 #   `dist generate` after changing it). Ships only `finchart` (macOS/Linux, shell installer).
 cargo fmt                   # format (keep clean; CI-style check: cargo fmt --check)
+cargo publish --dry-run -p finchart-market -p finchart-render -p finchart-terminal -p finchart-ratatui   # crates.io check (the user publishes)
 ```
 
 Rust toolchain: 1.96 (workspace `rust-version`). `Cargo.lock` is committed for
 reproducible benchmarks (not gitignored).
 
 ## Workspace layout
+
+Package names differ from directories: `crates/market-core` publishes as
+`finchart-market` (imported `finchart_market`), `crates/render-core` as
+`finchart-render`, `crates/backend-terminal` as `finchart-terminal`; use the
+package names with `-p` (`cargo tree -p finchart-market`). Each library crate
+has a README (doctested via `ReadmeDoctests`) and `#![warn(missing_docs)]`.
 
 ```text
 crates/
@@ -78,15 +89,19 @@ crates/
 finchart/            # binary `finchart` (crossterm): cli.rs (pure hand-rolled parser), term.rs (Screen), frame.rs, live/ (live, snapshot live, scenario, record), browse.rs, player.rs (replay), bench/ (bench, snapshot chart)
 examples-matching-engine/  # binary: gRPC matching-engine adapter — translate streams -> MarketEvent -> ChartState (tonic/tokio confined here)
 finchart-web/        # lib (cdylib+rlib): wasm-bindgen wrapper — WasmChart folds MarketEvent lines -> ChartState -> render_chart (ANSI); wasm-bindgen confined here
+finchart-ratatui/    # lib: ChartWidget (ratatui-core Widget) = render_cells copied into a Buffer + Theme; ratatui confined here
 web/                 # static browser demo: index.html + main.js (xterm.js) + build.sh + scenarios/*.txt; pkg/ is generated (gitignored)
 ```
 
-Dependency direction: `backend-terminal` → `render-core` → `market-core`.
+Dependency direction: `backend-terminal` → `render-core` → `market-core`
+(published as `finchart-terminal` → `finchart-render` → `finchart-market`;
+`finchart-ratatui` sits on top of all three).
 The binaries depend on all three. The core crates stay **zero-dependency**:
 `crossterm` is confined to `finchart`/`examples-matching-engine`, all
 gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
-`examples-matching-engine`, and `wasm-bindgen` lives **only** in `finchart-web`
-(all verified via `cargo tree`). The adapter's vendored proto is compiled by
+`examples-matching-engine`, `wasm-bindgen` lives **only** in `finchart-web`, and
+`ratatui-core` (plus `ratatui` as a dev-dependency for its example) lives **only**
+in `finchart-ratatui` (all verified via `cargo tree`). The adapter's vendored proto is compiled by
 `build.rs` (`tonic-build` + a bundled `protoc`).
 
 ## Architecture notes / conventions
@@ -97,12 +112,13 @@ gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
   the alternate screen and repaints in place (full clear only on resize);
   `frame::render` is the standard ChartState frame (plot + heatmap + volume +
   delta + ladder). `player::Player` is the `replay` core: a clock over the
-  recording's own timestamps that folds events up to it (seeking back refolds
-  from the start, so any second shows the exact state then), mpv-style keys,
+  recording's own timestamps that folds events up to it (seeking back restores
+  a `Timeline` checkpoint and folds forward, so any second shows the exact state
+  then), mpv-style keys,
   pan/zoom/follow; terminal-free and tested. `pointer::Pointer` is the shared
   crosshair + mouse state for `browse`/`replay` (`c` toggle, `,`/`.` step a bar,
   `Esc` hides it before quitting; hover = crosshair, wheel = zoom, drag = pan, with
-  fractional drag accumulation); it maps events using `backend_terminal::layout`.
+  fractional drag accumulation); it maps events using `finchart_terminal::layout`.
   `nav::Navigator` holds the follow-or-hold viewport (+ the `Pointer`) for the
   streaming views (`live`, `replay`). `Screen::enter` always captures the mouse;
   `live` advances its market on a fixed deadline regardless of input, so mouse
@@ -120,11 +136,21 @@ gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
   (`[start, end)`), not by time. `Viewport::pan/zoom/full` are pure and clamped
   (`MIN_CANDLES` floor); the TUI's keys are thin wrappers over them. There is
   intentionally no `TimeRange` type yet — nothing consumes it.
-- **Display-resolution LOD.** `render_core::aggregate(view, target_bars)` buckets
+- **Display-resolution LOD.** `finchart_render::aggregate(view, target_bars)` buckets
   visible candles into OHLC `Bar`s when candles exceed columns, so the renderer
   never overplots (preserves O/H/L/C + summed volume). `target_bars` comes from
-  `plot_cols / style.cell_width`.
-- **Incremental candle building (live).** `market_core::CandleBuilder` folds a
+  `plot_cols / style.cell_width`. **Range index:** `CandleSeries` keeps sealed
+  block summaries (`summary.rs`: blocks of 64 and 4,096 candles, min low / max
+  high / summed volume, buy, sell) — only blocks wholly before the last candle,
+  so a push seals at most one block and `update_last`/`add_flow_last` cost
+  nothing; the index is a pure function of the columns (`PartialEq` holds).
+  `CandleSeries::range_summary(start, end)` reads it; `cull` sets
+  `CulledView.source = Some((series, start))`, and `CulledView::summary` /
+  `price_extent` / `aggregate` use the index for runs ≥ 256 candles
+  (`INDEX_MIN_SPAN`; shorter runs scan, so normal-zoom sums stay bit-identical).
+  `cumulative_delta` reads it too. `finchart bench` shows the zoomed-out frame
+  indexed (`all`) vs scanned (`scan`).
+- **Incremental candle building (live).** `finchart_market::CandleBuilder` folds a
   `Tick` stream into a `CandleSeries`: the forming candle is the *last element*,
   mutated in place via `CandleSeries::update_last` (new open = prior close, then
   high/low/close/volume fold in per tick); an interval boundary pushes a new
@@ -147,7 +173,7 @@ gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
   green-up / red-down bars around a `─` baseline. `generate()` fills history flow
   from a separate RNG stream (so OHLCV bytes are unchanged), skewed by candle
   direction.
-- **Level 2 depth.** `market_core::OrderBook` is keyed by integer price *ticks*
+- **Level 2 depth.** `finchart_market::OrderBook` is keyed by integer price *ticks*
   (`round(price / tick_size)` → `BTreeMap<i64, f64>` per side), so levels match
   exactly across updates and each side stays sorted for free; prices are `f64` at
   the API. It's a faithful feed mirror: `apply_snapshot`/`apply_update`
@@ -157,7 +183,7 @@ gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
   deterministic non-crossing ladder around a mid plus liquidity-shifting updates.
   `render_chart`'s `depth: Option<DepthPanel>` draws a fixed-width right-side
   ladder (top asks / spread / top bids) — total dimensions stay `width × height`.
-- **Liquidity heatmap.** `market_core::LiquidityHeatmap` is a bounded rolling
+- **Liquidity heatmap.** `finchart_market::LiquidityHeatmap` is a bounded rolling
   window (`VecDeque`) of time-bucket columns, each holding **separate bid/ask**
   `BTreeMap<i64, f64>` liquidity per price *tick* — absolute keys, so price drift
   is handled and price→row bucketing happens at render time. `record(&book, ts)`
@@ -181,13 +207,13 @@ gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
   ones. The heatmap is **off by default in
   the interactive viewer** (`ReplayConfig.show_heatmap`); it is on in the live
   snapshot and scenarios. Not a footprint chart.
-- **Scenarios.** `market_core::scenario(ScenarioConfig)` produces deterministic
+- **Scenarios.** `finchart_market::scenario(ScenarioConfig)` produces deterministic
   market-structure step sequences (`ScenarioKind`: static/pulled ask/bid walls, ask
   sweep, bid reload) — each step a book snapshot + executed trades. The
   `finchart scenario <name> [dir]` runner renders them with the
   heatmap + trade markers so structure (walls, pulls, sweeps) is legible.
 - **Neutral feed boundary.** All ingestion goes through one path:
-  `market_core::MarketEvent` (`Trade`/`DepthSnapshot`/`DepthUpdate`/`Heartbeat`) →
+  `finchart_market::MarketEvent` (`Trade`/`DepthSnapshot`/`DepthUpdate`/`Heartbeat`) →
   `ChartState::apply` → `ApplyResult`. `ChartState` owns the `CandleBuilder` +
   `OrderBook` + optional `LiquidityHeatmap` + a bounded recent-trades ring;
   `Trade` folds a candle, depth events update the book, and `Heartbeat` is the
@@ -246,7 +272,14 @@ gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
   sizes the window like `player::follow_window` (`(cols − 26) / 3`, one candle per
   bar, no LOD); `set_heatmap` gates drawing (per-scenario default, `m`/button); the
   xterm theme is GitHub Dark (the tapes' theme); the status line mirrors
-  `Player::status` (speed, position, CVD). It plays sweep, crisis and
+  `Player::status` (speed, position, CVD). Both players sit on
+  `finchart_market::Timeline` (events + a `ChartState` folded to a time + seek
+  checkpoints): `seek(ts)` leaves exactly a fresh fold up to the first event
+  stamped after `ts`; seeking back restores the latest checkpoint whose prefix
+  max ts ≤ target (`ChartState::checkpoint`/`restore`: builder mark + book +
+  heatmap + trade ring, no candle copy — `CandleSeries::truncate` rewinds) and
+  folds forward. Checkpoints every N events (player/web: 250), capped (128;
+  thinned by doubling the spacing). It plays sweep, crisis and
   `synthetic.txt` (`record --trades 2400 --drift 0`); `baseline.txt` and
   `normal_market.txt` stay for golden tests. Pan/zoom/follow as before. **Recorded replay only — no backend, no
   live feed, no Canvas/WebGPU** (the terminal backend shown in a browser emulator).
@@ -261,7 +294,13 @@ gRPC/async deps (`tonic`, `prost`, `tokio`) live **only** in
 - **Scales clamp and guard.** `PriceScale` handles a flat price range
   (centers instead of dividing by zero). Both scales clamp into range.
 - **`render_chart` is the single rendering API** (the old `render`/`render_with`
-  were removed in V2). It's pure (returns a `String`) and composes a status line,
+  were removed in V2); `render_cells` is the same frame as a public `CellGrid` of
+  `Cell { ch, color }` (`CellColor` = semantic `Default/Up/Down/Note` roles), and
+  `render_chart` = `render_cells` + `CellGrid::to_plain`/`to_ansi` (byte-identical,
+  golden-guarded). `ChartOptions` is `#[non_exhaustive]`: build it with
+  `ChartOptions::new(w, h).with_*(…)`; `price_decimals` (default 2,
+  `decimals_for_tick(tick)`) drives every printed price, and callers pass
+  `decimals_for_tick(state.tick_size())`. It's pure (returns a `String`) and composes a status line,
   price gutter, OHLC/candle plot, optional volume panel, and a UTC time axis.
   `ChartOptions.crosshair` (`Crosshair { col, row }`, screen cells) snaps to the bar
   under `col`, draws `┆` (and `┄` + a gutter price when `row` is in the price plot)
@@ -315,7 +354,7 @@ a **heatmap** background layer; `metrics.json` adds order-flow fields
 heatmap fields (`heatmap_time_buckets`, `heatmap_price_buckets`,
 `visible_heatmap_cells`, `max_liquidity`) on top of update/render timings. The
 three frame texts are byte-deterministic; timings are not. Logic lives in
-`finchart/src/live/snapshot.rs`; HTML uses the shared `backend_terminal::html`.
+`finchart/src/live/snapshot.rs`; HTML uses the shared `finchart_terminal::html`.
 
 See `docs/verification.md` for the full workflow and acceptance criteria.
 
@@ -342,9 +381,10 @@ See `docs/verification.md` for the full workflow and acceptance criteria.
 Do not add without an explicit new milestone: WebGPU, browser Canvas, exchange/
 broker APIs, indicators, plugin systems, footprint charts. gRPC/protobuf and
 async/networking are permitted **only inside `examples-matching-engine`** (the
-matching-engine adapter, `docs/matching-engine-adapter-v1-plan.md`), and
+matching-engine adapter, `docs/matching-engine-adapter-v1-plan.md`),
 `wasm-bindgen` **only inside `finchart-web`** (the web showcase,
-`docs/web-showcase-v1-plan.md`) — never in
+`docs/web-showcase-v1-plan.md`), and `ratatui`/`ratatui-core` **only inside
+`finchart-ratatui`** (`docs/library-readiness-v1-plan.md`) — never in
 `market-core`/`render-core`/`backend-terminal`, which stay data-source agnostic and
 zero-dependency. The web showcase reuses the existing terminal renderer via WASM
 (xterm.js displays its ANSI); it is **not** a Canvas/WebGPU backend, and V1 is

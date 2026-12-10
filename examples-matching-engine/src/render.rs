@@ -3,9 +3,11 @@
 //! `finchart/src/frame.rs`); kept local so `backend-terminal` stays decoupled from
 //! `ChartState`.
 
-use backend_terminal::{render_chart, ChartOptions, ColorMode, DepthPanel, HeatmapView, Style};
-use market_core::{BookSide, ChartState};
-use render_core::{cull, Viewport};
+use finchart_market::{BookSide, ChartState};
+use finchart_render::{cull, Viewport};
+use finchart_terminal::{
+    decimals_for_tick, render_chart, ChartOptions, ColorMode, DepthPanel, HeatmapView, Style,
+};
 
 /// Static layout settings for the adapter chart.
 pub struct RenderConfig {
@@ -60,20 +62,15 @@ pub fn render_state(
 
     render_chart(
         &view,
-        &ChartOptions {
-            width: cfg.width,
-            height: cfg.height,
-            color,
-            style: Style::OhlcBars,
-            show_volume: true,
-            show_delta: true,
-            depth: Some(depth),
-            heatmap,
-            trades: None,
-            annotations: Vec::new(),
-            crosshair: None,
-            title: title.to_string(),
-        },
+        &ChartOptions::new(cfg.width, cfg.height)
+            .with_color(color)
+            .with_style(Style::OhlcBars)
+            .with_volume(true)
+            .with_delta(true)
+            .with_depth(Some(depth))
+            .with_heatmap(heatmap)
+            .with_title(title)
+            .with_price_decimals(decimals_for_tick(state.tick_size())),
     )
 }
 
@@ -98,7 +95,7 @@ pub fn status_line(state: &ChartState, stats: &Stats) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use market_core::{
+    use finchart_market::{
         generate, ChartState, DepthLevel, DepthSnapshot, GenConfig, MarketEvent, Tick,
     };
 
@@ -129,7 +126,7 @@ mod tests {
             ts: 1_600_003_600,
             price: 100.0,
             size: 2.0,
-            side: Some(market_core::Side::Buy),
+            side: Some(finchart_market::Side::Buy),
         }));
         state
     }
@@ -177,7 +174,7 @@ mod tests {
     #[test]
     fn status_line_handles_an_empty_book() {
         let state =
-            ChartState::from_history(market_core::CandleSeries::new(), 60, 0.05, Some(8), 8);
+            ChartState::from_history(finchart_market::CandleSeries::new(), 60, 0.05, Some(8), 8);
         let stats = Stats {
             symbol: "X".to_string(),
             trades: 0,

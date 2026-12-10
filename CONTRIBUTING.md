@@ -68,8 +68,9 @@ Mention visual changes in the pull request; a before/after frame helps review.
 hand-write the small thing instead (the RNG, ANSI and HTML output and the date
 formatter already are). Third-party crates belong in the binaries only:
 `crossterm` in `finchart`/`examples-matching-engine`, `tonic`/`prost`/`tokio` in
-`examples-matching-engine`, `wasm-bindgen` in `finchart-web`. Check with
-`cargo tree -p market-core` (and the others).
+`examples-matching-engine`, `wasm-bindgen` in `finchart-web`, `ratatui-core`
+(and `ratatui` for its example) in `finchart-ratatui`. Check with
+`cargo tree -p finchart-market` (and the others).
 
 **Scope.** Indicators, drawing tools, persistence, plugin systems, and exchange or
 broker API clients are out of scope for now. A graphical backend and live exchange

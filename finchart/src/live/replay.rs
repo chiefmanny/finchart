@@ -4,15 +4,16 @@
 
 use std::iter::Peekable;
 
-use backend_terminal::{
-    layout, render_chart, ChartOptions, ColorMode, DepthPanel, HeatmapView, Layout, Style,
-};
 use crossterm::event::MouseEvent;
-use market_core::{
+use finchart_market::{
     events, generate, BookSide, Candle, ChartState, DepthConfig, EventConfig, EventSource, Flow,
     GenConfig, LiquidityHeatmap, LiveConfig, MarketEvent,
 };
-use render_core::{cull, Viewport};
+use finchart_render::{cull, Viewport};
+use finchart_terminal::{
+    decimals_for_tick, layout, render_chart, ChartOptions, ColorMode, DepthPanel, HeatmapView,
+    Layout, Style,
+};
 
 use super::Action;
 use crate::nav::{Navigator, ZOOM_IN, ZOOM_OUT};
@@ -245,20 +246,16 @@ impl Replay {
     }
 
     fn options(&self, width: usize, height: usize, color: ColorMode, title: &str) -> ChartOptions {
-        ChartOptions {
-            width,
-            height,
-            color,
-            style: Style::OhlcBars,
-            show_volume: true,
-            show_delta: true,
-            depth: Some(self.depth_panel()),
-            heatmap: self.show_heatmap.then(|| self.heatmap_view()),
-            trades: None,
-            annotations: Vec::new(),
-            crosshair: self.nav.pointer.crosshair,
-            title: title.to_string(),
-        }
+        ChartOptions::new(width, height)
+            .with_color(color)
+            .with_style(Style::OhlcBars)
+            .with_volume(true)
+            .with_delta(true)
+            .with_depth(Some(self.depth_panel()))
+            .with_heatmap(self.show_heatmap.then(|| self.heatmap_view()))
+            .with_crosshair(self.nav.pointer.crosshair)
+            .with_title(title)
+            .with_price_decimals(self.price_decimals())
     }
 
     pub fn best_bid(&self) -> Option<f64> {
@@ -347,9 +344,10 @@ impl Replay {
     /// CVD, and tick count (no timings, so snapshot frames built from it are
     /// reproducible).
     pub fn status(&self) -> String {
+        let dp = self.price_decimals();
         match (self.current(), self.current_flow()) {
             (Some(c), Some(f)) => format!(
-                "finchart LIVE · O {:.2} H {:.2} L {:.2} C {:.2} · Δ {:+.0} · CVD {:+.0} · {} · liq {:.0} cells {} · ticks {}",
+                "finchart LIVE · O {:.dp$} H {:.dp$} L {:.dp$} C {:.dp$} · Δ {:+.0} · CVD {:+.0} · {} · liq {:.0} cells {} · ticks {}",
                 c.open,
                 c.high,
                 c.low,
@@ -365,10 +363,16 @@ impl Replay {
         }
     }
 
+    /// Decimal places for prices, from the book's tick size.
+    fn price_decimals(&self) -> usize {
+        decimals_for_tick(self.state.tick_size())
+    }
+
     /// Best bid / ask / spread fragment for the status line.
     fn book_status(&self) -> String {
+        let dp = self.price_decimals();
         match (self.best_bid(), self.best_ask()) {
-            (Some(b), Some(a)) => format!("bid {b:.2} ask {a:.2} spr {:.2}", a - b),
+            (Some(b), Some(a)) => format!("bid {b:.dp$} ask {a:.dp$} spr {:.dp$}", a - b),
             _ => "bid — ask —".to_string(),
         }
     }
@@ -389,7 +393,7 @@ impl Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use backend_terminal::ColorMode;
+    use finchart_terminal::ColorMode;
 
     fn cfg() -> ReplayConfig {
         ReplayConfig {
@@ -397,6 +401,41 @@ mod tests {
             window: 40,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn prices_follow_the_tick_size() {
+        let mut r = Replay::new(&ReplayConfig {
+            tick_size: 0.00001,
+            ..cfg()
+        });
+        r.advance(200);
+        let status = r.status();
+        let o = status
+            .split("O ")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap();
+        assert_eq!(o.split('.').nth(1).unwrap().len(), 5, "{status}");
+        let bid = status
+            .split("bid ")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap();
+        assert_eq!(bid.split('.').nth(1).unwrap().len(), 5, "{status}");
+        let frame = r.render(120, 30, ColorMode::Plain, "t");
+        let top = frame
+            .lines()
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap();
+        assert_eq!(top.split('.').nth(1).unwrap().len(), 5, "{top}");
     }
 
     #[test]

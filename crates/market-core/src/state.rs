@@ -11,7 +11,7 @@ use crate::candle::CandleSeries;
 use crate::depth::OrderBook;
 use crate::event::MarketEvent;
 use crate::heatmap::LiquidityHeatmap;
-use crate::live::{CandleBuilder, CandleUpdate, Flow, Tick};
+use crate::live::{BuilderMark, CandleBuilder, CandleUpdate, Flow, Tick};
 
 /// Fold a recorded slice of events into `state` (record/replay).
 pub fn replay_events(state: &mut ChartState, events: &[MarketEvent]) {
@@ -22,6 +22,7 @@ pub fn replay_events(state: &mut ChartState, events: &[MarketEvent]) {
 
 /// What an [`ChartState::apply`] call did.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum ApplyResult {
     /// A trade folded into the forming candle.
     Trade(CandleUpdate),
@@ -30,6 +31,17 @@ pub enum ApplyResult {
     /// A time tick: the candle series advanced to its time (flat candles for
     /// quiet intervals) and a heatmap column was recorded if enabled.
     Heartbeat,
+}
+
+/// A compact snapshot of a [`ChartState`] for rewinding it: the builder's
+/// position plus copies of the (bounded) book, heatmap and recent trades, but not
+/// the candle history, which only grows. See [`ChartState::checkpoint`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Checkpoint {
+    builder: BuilderMark,
+    book: OrderBook,
+    heatmap: Option<LiquidityHeatmap>,
+    recent_trades: VecDeque<Tick>,
 }
 
 /// Owns the chart's evolving state and folds events into it.
@@ -92,6 +104,29 @@ impl ChartState {
         }
     }
 
+    /// Snapshot this state so it can be rewound to later with
+    /// [`restore`](Self::restore). Costs the size of the book, the heatmap window
+    /// and the recent-trade ring; the candle history is not copied.
+    pub fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            builder: self.builder.mark(),
+            book: self.book.clone(),
+            heatmap: self.heatmap.clone(),
+            recent_trades: self.recent_trades.clone(),
+        }
+    }
+
+    /// Rewind to `cp`, a checkpoint taken from this state (or the same state
+    /// before more events were applied). Afterwards the state equals what it was
+    /// when `cp` was taken. Restoring a checkpoint from a different state, or one
+    /// taken *after* the current point, is a logic error (the candles differ).
+    pub fn restore(&mut self, cp: &Checkpoint) {
+        self.builder.rewind(&cp.builder);
+        self.book.clone_from(&cp.book);
+        self.heatmap.clone_from(&cp.heatmap);
+        self.recent_trades.clone_from(&cp.recent_trades);
+    }
+
     /// Closed candles plus the forming candle (last element).
     pub fn series(&self) -> &CandleSeries {
         self.builder.series()
@@ -105,6 +140,11 @@ impl ChartState {
     /// The order book.
     pub fn book(&self) -> &OrderBook {
         &self.book
+    }
+
+    /// The price tick size (the order book's).
+    pub fn tick_size(&self) -> f64 {
+        self.book.tick_size()
     }
 
     /// The liquidity heatmap, if enabled.
@@ -127,14 +167,17 @@ impl ChartState {
         self.builder.cumulative_delta()
     }
 
+    /// Best (highest) bid in the book.
     pub fn best_bid(&self) -> Option<f64> {
         self.book.best_bid()
     }
 
+    /// Best (lowest) ask in the book.
     pub fn best_ask(&self) -> Option<f64> {
         self.book.best_ask()
     }
 
+    /// Best ask minus best bid, when both sides have levels.
     pub fn spread(&self) -> Option<f64> {
         self.book.spread()
     }
@@ -150,6 +193,13 @@ mod tests {
     use super::*;
     use crate::candle::CandleSeries;
     use crate::depth::{BookSide, DepthLevel, DepthSnapshot, DepthUpdate};
+
+    #[test]
+    fn tick_size_is_the_books() {
+        let st = ChartState::from_history(CandleSeries::new(), 60, 0.00001, None, 8);
+        assert_eq!(st.tick_size(), 0.00001);
+        assert_eq!(st.book().tick_size(), 0.00001);
+    }
     use crate::live::{Side, Tick};
 
     fn state(heatmap_cap: Option<usize>) -> ChartState {
@@ -323,6 +373,28 @@ mod tests {
 
     fn fresh() -> ChartState {
         ChartState::from_history(CandleSeries::new(), 60, 0.05, Some(64), 32)
+    }
+
+    fn folded(events: &[MarketEvent]) -> ChartState {
+        let mut st = fresh();
+        replay_events(&mut st, events);
+        st
+    }
+
+    #[test]
+    fn restoring_a_checkpoint_rewinds_to_exactly_that_state() {
+        let events: Vec<MarketEvent> = crate::synth::events(&ev_cfg()).take(3_000).collect();
+        for at in [0, 1, 2, 57, 800, 1_999] {
+            let mut st = folded(&events[..at]);
+            let cp = st.checkpoint();
+            replay_events(&mut st, &events[at..]);
+            assert_ne!(st, folded(&events[..at]));
+            st.restore(&cp);
+            assert_eq!(st, folded(&events[..at]), "restore to {at}");
+            // And it folds on from there as if never rewound.
+            replay_events(&mut st, &events[at..]);
+            assert_eq!(st, folded(&events), "refold from {at}");
+        }
     }
 
     #[test]

@@ -1,9 +1,9 @@
 //! Pure translation from matching-engine protobuf messages to neutral
-//! `market_core::MarketEvent`s. No gRPC, no async, no rendering — every function
+//! `finchart_market::MarketEvent`s. No gRPC, no async, no rendering — every function
 //! takes plain values (and an injected `ts`) so it is deterministic and unit-
 //! testable offline.
 
-use market_core::{DepthLevel, DepthSnapshot, MarketEvent, Side, Tick};
+use finchart_market::{DepthLevel, DepthSnapshot, MarketEvent, Side, Tick};
 
 use crate::pb::{FillNotification, Level2Response};
 
@@ -56,7 +56,7 @@ pub fn level2_to_snapshot(resp: &Level2Response, ts: i64) -> MarketEvent {
 mod tests {
     use super::*;
     use crate::pb::{FillNotification, Level2Response, PriceLevelData};
-    use market_core::{MarketEvent, Side};
+    use finchart_market::{MarketEvent, Side};
 
     fn fill(aggressor_is_buy: bool) -> FillNotification {
         FillNotification {

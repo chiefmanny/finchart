@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use market_core::ScenarioKind;
+use finchart_market::ScenarioKind;
 
 use crate::live::scenarios::parse_scenario;
 
@@ -434,7 +434,7 @@ impl<'a> Args<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use market_core::ScenarioKind;
+    use finchart_market::ScenarioKind;
     use std::path::PathBuf;
 
     fn parse_str(line: &str) -> Result<Command, String> {

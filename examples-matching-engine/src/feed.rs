@@ -10,7 +10,7 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use market_core::MarketEvent;
+use finchart_market::MarketEvent;
 use tokio::runtime::Runtime;
 use tokio::time::interval;
 use tonic::transport::Channel;

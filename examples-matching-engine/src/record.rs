@@ -7,7 +7,7 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-use market_core::{
+use finchart_market::{
     parse_events, replay_events, serialize_event, CandleSeries, ChartState, MarketEvent,
 };
 
@@ -66,7 +66,7 @@ mod tests {
     use super::*;
     use crate::pb::{FillNotification, Level2Response, PriceLevelData};
     use crate::translate::{fill_to_trade, level2_to_snapshot};
-    use market_core::{ChartState, MarketEvent};
+    use finchart_market::{ChartState, MarketEvent};
 
     fn fixture_events() -> Vec<MarketEvent> {
         let resp = Level2Response {
@@ -103,7 +103,7 @@ mod tests {
     }
 
     fn fresh() -> ChartState {
-        ChartState::from_history(market_core::CandleSeries::new(), 60, 0.05, Some(64), 32)
+        ChartState::from_history(finchart_market::CandleSeries::new(), 60, 0.05, Some(64), 32)
     }
 
     #[test]

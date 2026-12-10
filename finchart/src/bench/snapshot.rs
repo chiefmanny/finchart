@@ -15,9 +15,9 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use backend_terminal::{render_chart, rendered_bar_count, ChartOptions, ColorMode, Style};
-use market_core::{generate, CandleSeries, GenConfig};
-use render_core::{cull, Viewport};
+use finchart_market::{generate, CandleSeries, GenConfig};
+use finchart_render::{cull, Viewport};
+use finchart_terminal::{render_chart, rendered_bar_count, ChartOptions, ColorMode, Style};
 
 // --- Fixed, deterministic inputs ---------------------------------------------
 
@@ -48,20 +48,11 @@ fn snapshot_viewport() -> Viewport {
 
 /// Fixed snapshot chart options for a given style and color mode.
 fn snapshot_opts(style: Style, color: ColorMode) -> ChartOptions {
-    ChartOptions {
-        width: CHART_WIDTH,
-        height: CHART_HEIGHT,
-        color,
-        style,
-        show_volume: true,
-        show_delta: false,
-        depth: None,
-        heatmap: None,
-        trades: None,
-        annotations: Vec::new(),
-        crosshair: None,
-        title: "finchart · SYNTH".to_string(),
-    }
+    ChartOptions::new(CHART_WIDTH, CHART_HEIGHT)
+        .with_color(color)
+        .with_style(style)
+        .with_volume(true)
+        .with_title("finchart · SYNTH")
 }
 
 /// Render the fixed snapshot chart in the given style and color mode.
@@ -73,9 +64,9 @@ pub(crate) fn chart(style: Style, color: ColorMode) -> String {
 
 /// Render the fixed chart as a self-contained dark-background HTML page that
 /// preserves spacing and shows up/down candle colors. Uses the default OHLC
-/// style. Delegates to the shared `backend_terminal::html` exporter.
+/// style. Delegates to the shared `finchart_terminal::html` exporter.
 pub(crate) fn chart_html() -> String {
-    backend_terminal::html::to_document(&chart(Style::OhlcBars, ColorMode::Ansi))
+    finchart_terminal::html::to_document(&chart(Style::OhlcBars, ColorMode::Ansi))
 }
 
 // --- Metrics ------------------------------------------------------------------
@@ -92,6 +83,8 @@ pub(crate) struct Metrics {
     pub culling: Duration,
     pub render: Duration,
     pub memory_bytes: usize,
+    /// Bytes of the series' range index (on top of `memory_bytes`).
+    pub index_bytes: usize,
 }
 
 /// Measure generation/culling/render timings for the fixed snapshot inputs.
@@ -139,6 +132,7 @@ pub(crate) fn measure() -> Metrics {
         culling,
         render,
         memory_bytes: snapshot_series().column_bytes(),
+        index_bytes: snapshot_series().index_bytes(),
     }
 }
 
@@ -156,7 +150,8 @@ pub(crate) fn metrics_json(m: &Metrics) -> String {
 \"generation_us\": {:.3},\n  \
 \"culling_us\": {:.3},\n  \
 \"render_us\": {:.3},\n  \
-\"memory_bytes\": {}\n}}\n",
+\"memory_bytes\": {},\n  \
+\"index_bytes\": {}\n}}\n",
         m.dataset_size,
         m.visible_candles,
         m.rendered_bars,
@@ -168,6 +163,7 @@ pub(crate) fn metrics_json(m: &Metrics) -> String {
         m.culling.as_secs_f64() * 1e6,
         m.render.as_secs_f64() * 1e6,
         m.memory_bytes,
+        m.index_bytes,
     )
 }
 
@@ -202,7 +198,7 @@ pub(crate) fn write_all(dir: &Path) -> io::Result<Vec<std::path::PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use backend_terminal::ColorMode;
+    use finchart_terminal::ColorMode;
 
     #[test]
     fn plain_chart_is_deterministic() {
@@ -297,6 +293,7 @@ mod tests {
             "culling_us",
             "render_us",
             "memory_bytes",
+            "index_bytes",
         ] {
             assert!(json.contains(field), "metrics.json missing field: {field}");
         }
@@ -309,5 +306,6 @@ mod tests {
         assert_eq!(m.chart_width, CHART_WIDTH);
         assert_eq!(m.chart_height, CHART_HEIGHT);
         assert_eq!(m.memory_bytes, DATASET_SIZE * (8 + 7 * 8));
+        assert!(m.index_bytes > 0 && m.index_bytes * 50 < m.memory_bytes);
     }
 }

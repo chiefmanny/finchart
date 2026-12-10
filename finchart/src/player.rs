@@ -13,9 +13,11 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, MouseEvent};
 
-use backend_terminal::{ColorMode, Layout};
-use market_core::{parse_events, CandleSeries, ChartState, MarketEvent};
-use render_core::Viewport;
+use finchart_market::{
+    parse_events, CandleSeries, ChartState, MarketEvent, Timeline, DEFAULT_MAX_CHECKPOINTS,
+};
+use finchart_render::Viewport;
+use finchart_terminal::{ColorMode, Layout};
 
 use crate::frame::{self, Frame};
 use crate::nav::{Navigator, ZOOM_IN, ZOOM_OUT};
@@ -144,16 +146,18 @@ pub fn action_for(key: KeyEvent) -> Action {
     }
 }
 
+/// Events between seek checkpoints: about 30 s of an engine recording (~8
+/// events/s), the long seek step. The timeline thins them past its cap.
+const CHECKPOINT_EVERY: usize = 250;
+
 /// A recording, a clock over it, and the chart state at that clock.
 pub struct Player {
     name: String,
-    events: Vec<MarketEvent>,
+    /// The events and the chart state folded to the clock (with seek checkpoints).
+    timeline: Timeline,
     start_ts: i64,
     duration: f64,
     settings: Settings,
-    state: ChartState,
-    /// Events folded into `state` so far.
-    applied: usize,
     position: f64,
     playing: bool,
     speed: f64,
@@ -175,12 +179,11 @@ impl Player {
         let end_ts = events.last().map(MarketEvent::ts).unwrap_or(start_ts);
         let mut player = Self {
             name: name.to_string(),
-            events,
+            timeline: Timeline::new(fresh_state(&settings), events)
+                .with_checkpoints(CHECKPOINT_EVERY, DEFAULT_MAX_CHECKPOINTS),
             start_ts,
             duration: (end_ts - start_ts).max(0) as f64,
-            state: fresh_state(&settings),
             settings,
-            applied: 0,
             position: 0.0,
             playing: false,
             speed: 1.0,
@@ -250,7 +253,7 @@ impl Player {
 
     #[cfg(test)]
     pub fn state(&self) -> &ChartState {
-        &self.state
+        self.timeline.state()
     }
 
     /// Start at a non-default speed, clamped to the supported range.
@@ -263,13 +266,10 @@ impl Player {
     }
 
     /// Move the clock to `secs` from the start (clamped), folding events to it.
+    /// Seeking back restores the nearest checkpoint instead of refolding the
+    /// session from the start.
     pub fn seek(&mut self, secs: f64) {
-        let target = secs.clamp(0.0, self.duration);
-        if target < self.position {
-            self.state = fresh_state(&self.settings);
-            self.applied = 0;
-        }
-        self.position = target;
+        self.position = secs.clamp(0.0, self.duration);
         self.fold_to_position();
     }
 
@@ -297,10 +297,10 @@ impl Player {
             return;
         };
         let at_edge = self.position >= self.duration;
-        if self.events.is_empty() {
+        if self.timeline.events().is_empty() {
             self.start_ts = events[0].ts();
         }
-        self.events.extend(events);
+        self.timeline.append(events);
         self.duration = (last - self.start_ts).max(0) as f64;
         if at_edge && self.playing {
             self.seek(self.duration);
@@ -363,7 +363,7 @@ impl Player {
         }
         let title = self.status();
         frame::render(
-            &self.state,
+            self.timeline.state(),
             &self.viewport(width),
             &self.frame(width, height, color, &title),
         )
@@ -390,7 +390,7 @@ impl Player {
     fn layout(&self) -> Option<Layout> {
         let (w, h) = self.size;
         frame::layout(
-            &self.state,
+            self.timeline.state(),
             &self.viewport(w),
             &self.frame(w, h, ColorMode::Plain, ""),
         )
@@ -413,7 +413,7 @@ impl Player {
             fmt_speed(self.speed),
             clock(self.position),
             clock(self.duration),
-            self.state.cumulative_delta(),
+            self.timeline.state().cumulative_delta(),
         )
     }
 
@@ -424,7 +424,7 @@ impl Player {
     }
 
     fn len(&self) -> usize {
-        self.state.series().len()
+        self.timeline.state().series().len()
     }
 
     /// The follow window at the remembered width.
@@ -442,15 +442,11 @@ impl Player {
         self.nav.zoom(factor, len, window);
     }
 
-    /// Fold every not-yet-applied event at or before the clock.
+    /// Fold the state to the clock: every event up to the first one stamped
+    /// after it. Timestamps are whole seconds, so that is `start + ⌊position⌋`.
     fn fold_to_position(&mut self) {
-        while let Some(ev) = self.events.get(self.applied) {
-            if (ev.ts() - self.start_ts) as f64 > self.position {
-                break;
-            }
-            self.state.apply(ev);
-            self.applied += 1;
-        }
+        self.timeline
+            .seek(self.start_ts + self.position.floor() as i64);
     }
 }
 
@@ -577,7 +573,7 @@ pub fn run(mut player: Player, mut follow: Option<Follow>) -> io::Result<()> {
 mod tests {
     use super::*;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    use market_core::{
+    use finchart_market::{
         replay_events, CandleSeries, DepthLevel, DepthSnapshot, MarketEvent, Side, Tick,
     };
 
@@ -624,9 +620,9 @@ mod tests {
     }
 
     /// The state a fresh fold reaches after `secs` seconds of the session.
-    fn folded_to(secs: i64) -> market_core::ChartState {
+    fn folded_to(secs: i64) -> finchart_market::ChartState {
         let s = settings();
-        let mut state = market_core::ChartState::from_history(
+        let mut state = finchart_market::ChartState::from_history(
             CandleSeries::new(),
             s.interval_secs,
             s.tick_size,
@@ -668,6 +664,30 @@ mod tests {
         assert_eq!(*p.state(), folded_to(3));
         p.seek(3.5); // mid-second: nothing new yet
         assert_eq!(*p.state(), folded_to(3));
+    }
+
+    #[test]
+    fn seeking_a_real_recording_back_and_forth_matches_a_fresh_fold() {
+        let text = include_str!("../../web/scenarios/large_buy_sweep.txt");
+        let path = Path::new("large_buy_sweep.txt");
+        let open = || Player::from_text(path, text, None, None, None, true);
+        let mut p = open();
+        let dur = p.duration();
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        for _ in 0..40 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let secs = (x % 1_000) as f64 / 1_000.0 * dur;
+            p.seek(secs);
+            let mut fresh = open();
+            fresh.seek(secs);
+            assert_eq!(p.state(), fresh.state(), "seek {secs:.2}");
+        }
+        assert!(
+            p.timeline.checkpoint_count() > 3,
+            "checkpoints were exercised"
+        );
     }
 
     #[test]

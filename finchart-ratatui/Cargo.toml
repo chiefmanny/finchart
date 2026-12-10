@@ -1,0 +1,25 @@
+[package]
+name = "finchart-ratatui"
+description = "A ratatui widget for finchart: candles, volume, order flow, depth and a liquidity heatmap in any ratatui app"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/finchart-ratatui"
+readme = "README.md"
+keywords = ["ratatui", "charting", "trading", "tui", "widget"]
+categories = ["finance", "visualization", "command-line-interface"]
+
+[dependencies]
+finchart-market.workspace = true
+finchart-render.workspace = true
+finchart-terminal.workspace = true
+# Widget libraries depend on ratatui-core (ratatui 0.30's core crate); ratatui
+# itself is only a dev-dependency for the example. Confined to this crate: the
+# core crates stay zero-dependency.
+ratatui-core = "0.1"
+
+[dev-dependencies]
+ratatui = "0.30"

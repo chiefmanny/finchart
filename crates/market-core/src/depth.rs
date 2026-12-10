@@ -10,38 +10,51 @@ use std::collections::BTreeMap;
 /// Which side of the book a level/update belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BookSide {
+    /// The buy side (resting bids).
     Bid,
+    /// The sell side (resting asks).
     Ask,
 }
 
 /// A single price level: a resting size at a price.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DepthLevel {
+    /// Level price.
     pub price: f64,
+    /// Resting size at the level (`0` deletes it in an update).
     pub size: f64,
 }
 
 /// A full-book snapshot (replaces book state).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DepthSnapshot {
+    /// Event time (epoch seconds).
     pub ts: i64,
+    /// Bid levels.
     pub bids: Vec<DepthLevel>,
+    /// Ask levels.
     pub asks: Vec<DepthLevel>,
 }
 
 /// An incremental level update. `size == 0` deletes the level.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DepthUpdate {
+    /// Event time (epoch seconds).
     pub ts: i64,
+    /// Which side of the book changes.
     pub side: BookSide,
+    /// Level price.
     pub price: f64,
+    /// New resting size; `0` removes the level.
     pub size: f64,
 }
 
 /// Best bid / best ask, either possibly absent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BestBidAsk {
+    /// Best (highest) bid, if any.
     pub bid: Option<f64>,
+    /// Best (lowest) ask, if any.
     pub ask: Option<f64>,
 }
 
@@ -61,12 +74,18 @@ pub struct OrderBook {
 }
 
 impl OrderBook {
+    /// An empty book whose levels are keyed by `round(price / tick_size)`.
     pub fn new(tick_size: f64) -> Self {
         Self {
             tick_size,
             bids: BTreeMap::new(),
             asks: BTreeMap::new(),
         }
+    }
+
+    /// The price step levels are keyed by.
+    pub fn tick_size(&self) -> f64 {
+        self.tick_size
     }
 
     fn price_to_tick(&self, price: f64) -> i64 {
@@ -122,6 +141,7 @@ impl OrderBook {
         self.best_bid_ask().spread()
     }
 
+    /// The best bid and best ask together.
     pub fn best_bid_ask(&self) -> BestBidAsk {
         BestBidAsk {
             bid: self.best_bid(),

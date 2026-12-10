@@ -1,9 +1,15 @@
 [package]
-name = "market-core"
+name = "finchart-market"
+description = "Market data for finchart: candles with order flow, a Level 2 order book, a liquidity heatmap, a neutral MarketEvent feed boundary, replay timelines and seeded synthetic data"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/finchart-market"
+readme = "README.md"
+keywords = ["trading", "candlestick", "order-book", "market-data", "finance"]
+categories = ["finance", "data-structures"]
 
 [dependencies]

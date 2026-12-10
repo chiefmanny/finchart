@@ -28,6 +28,7 @@ pub struct LiquidityHeatmap {
 }
 
 impl LiquidityHeatmap {
+    /// An empty heatmap keyed by `tick_size` that keeps at most `capacity` time columns.
     pub fn new(tick_size: f64, capacity: usize) -> Self {
         Self {
             tick_size,

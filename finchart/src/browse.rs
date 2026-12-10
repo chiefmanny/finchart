@@ -4,16 +4,16 @@
 //! `c` toggles a crosshair that `,`/`.` step bar by bar; the mouse hovers (crosshair),
 //! scrolls (zoom) and drags (pan).
 //! All navigation and rendering logic lives in tested library code
-//! (`render_core::Viewport`, `backend_terminal::render_chart`); this module is a
+//! (`finchart_render::Viewport`, `finchart_terminal::render_chart`); this module is a
 //! thin input/draw loop.
 
 use std::io;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 
-use backend_terminal::{layout, render_chart, ChartOptions, ColorMode, Layout, Style};
-use market_core::{generate, CandleSeries, GenConfig};
-use render_core::{cull, Viewport};
+use finchart_market::{generate, CandleSeries, GenConfig};
+use finchart_render::{cull, Viewport};
+use finchart_terminal::{layout, render_chart, ChartOptions, ColorMode, Layout, Style};
 
 use crate::pointer::{Nav, Pointer, ZOOM_IN, ZOOM_OUT};
 use crate::term::Screen;
@@ -147,20 +147,12 @@ impl App {
     }
 
     fn options(&self, cols: usize, rows: usize) -> ChartOptions {
-        ChartOptions {
-            width: cols,
-            height: rows,
-            color: ColorMode::Ansi,
-            style: Style::OhlcBars,
-            show_volume: true,
-            show_delta: false,
-            depth: None,
-            heatmap: None,
-            trades: None,
-            annotations: Vec::new(),
-            crosshair: self.pointer.crosshair,
-            title: "finchart · h/l pan · k/j zoom · c crosshair · r reset · q quit".to_string(),
-        }
+        ChartOptions::new(cols, rows)
+            .with_color(ColorMode::Ansi)
+            .with_style(Style::OhlcBars)
+            .with_volume(true)
+            .with_crosshair(self.pointer.crosshair)
+            .with_title("finchart · h/l pan · k/j zoom · c crosshair · r reset · q quit")
     }
 }
 

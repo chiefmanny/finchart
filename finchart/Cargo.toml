@@ -16,9 +16,9 @@ name = "finchart"
 path = "src/main.rs"
 
 [dependencies]
-market-core.workspace = true
-render-core.workspace = true
-backend-terminal.workspace = true
+finchart-market.workspace = true
+finchart-render.workspace = true
+finchart-terminal.workspace = true
 # Raw-mode input, the alternate screen and timed event polling for the
 # interactive subcommands. Confined to this binary; the core crates stay zero-dep.
 crossterm = "0.28"

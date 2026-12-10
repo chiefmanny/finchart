@@ -1,7 +1,7 @@
 //! Deterministic market-structure scenario snapshots.
 //!
 //! Each scenario drives a synthetic order book from a scripted
-//! `market_core::scenario`, records a liquidity heatmap, builds a candle price
+//! `finchart_market::scenario`, records a liquidity heatmap, builds a candle price
 //! line, and renders a zoomed view with the heatmap layer + executed-trade
 //! markers — making the heatmap interpretable. Fully deterministic.
 
@@ -10,13 +10,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use backend_terminal::{
-    html, render_chart, ChartOptions, ColorMode, HeatmapView, Style, TradeMarker, TradeMarkers,
-};
-use market_core::{
+use finchart_market::{
     scenario, Candle, CandleSeries, ChartState, MarketEvent, ScenarioConfig, ScenarioKind, Side,
 };
-use render_core::{cull, Viewport};
+use finchart_render::{cull, Viewport};
+use finchart_terminal::{
+    html, render_chart, ChartOptions, ColorMode, HeatmapView, Style, TradeMarker, TradeMarkers,
+};
 
 pub(crate) const CHART_WIDTH: usize = 120;
 pub(crate) const CHART_HEIGHT: usize = 30;
@@ -44,27 +44,12 @@ impl Moment {
 
 /// Map a scenario name to its kind.
 pub(crate) fn parse_scenario(name: &str) -> Option<ScenarioKind> {
-    Some(match name {
-        "ask-wall" => ScenarioKind::StaticAskWall,
-        "bid-wall" => ScenarioKind::StaticBidWall,
-        "ask-wall-pulled" => ScenarioKind::AskWallPulled,
-        "bid-wall-pulled" => ScenarioKind::BidWallPulled,
-        "sweep" => ScenarioKind::SweepAsk,
-        "bid-reload" => ScenarioKind::BidReload,
-        _ => return None,
-    })
+    ScenarioKind::from_name(name)
 }
 
 /// The display name for a scenario kind.
 fn scenario_name(kind: ScenarioKind) -> &'static str {
-    match kind {
-        ScenarioKind::StaticAskWall => "ask-wall",
-        ScenarioKind::StaticBidWall => "bid-wall",
-        ScenarioKind::AskWallPulled => "ask-wall-pulled",
-        ScenarioKind::BidWallPulled => "bid-wall-pulled",
-        ScenarioKind::SweepAsk => "sweep",
-        ScenarioKind::BidReload => "bid-reload",
-    }
+    kind.name()
 }
 
 /// Fixed scenario config for snapshots.
@@ -149,20 +134,12 @@ fn render(kind: ScenarioKind, up_to: usize, color: ColorMode) -> (String, Scenar
 
     let frame = render_chart(
         &view,
-        &ChartOptions {
-            width: CHART_WIDTH,
-            height: CHART_HEIGHT,
-            color,
-            style: Style::OhlcBars,
-            show_volume: false,
-            show_delta: false,
-            depth: None,
-            heatmap: Some(HeatmapView::from_heatmap(heatmap, lo, hi)),
-            trades: Some(TradeMarkers { markers }),
-            annotations: Vec::new(),
-            crosshair: None,
-            title: format!("scenario: {}", scenario_name(kind)),
-        },
+        &ChartOptions::new(CHART_WIDTH, CHART_HEIGHT)
+            .with_color(color)
+            .with_style(Style::OhlcBars)
+            .with_heatmap(Some(HeatmapView::from_heatmap(heatmap, lo, hi)))
+            .with_trades(Some(TradeMarkers { markers }))
+            .with_title(format!("scenario: {}", scenario_name(kind))),
     );
     (frame, stats)
 }

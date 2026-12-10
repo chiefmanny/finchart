@@ -1,13 +1,17 @@
 //! `finchart bench`: a demo candlestick chart and the 10k/100k/1M
-//! generate/cull/render timing table. The `snapshot` submodule backs
+//! generate/cull/render timing table (plus zoomed-out and replay-seek rows). The
+//! `snapshot` submodule backs
 //! `finchart snapshot chart`.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use backend_terminal::{render_chart, ChartOptions, ColorMode, Style};
-use market_core::{generate, CandleSeries, GenConfig};
-use render_core::{cull, Viewport};
+use finchart_market::{
+    events as synth_events, generate, CandleSeries, ChartState, DepthConfig, EventConfig,
+    GenConfig, LiveConfig, MarketEvent, Timeline,
+};
+use finchart_render::{cull, CulledView, Viewport};
+use finchart_terminal::{render_chart, ChartOptions, ColorMode, Style};
 
 pub(crate) mod snapshot;
 
@@ -41,20 +45,11 @@ fn demo_chart(width: usize, height: usize, color: ColorMode) -> String {
     let view = cull(&series, &demo_viewport(series.len()));
     render_chart(
         &view,
-        &ChartOptions {
-            width,
-            height,
-            color,
-            style: Style::OhlcBars,
-            show_volume: true,
-            show_delta: false,
-            depth: None,
-            heatmap: None,
-            trades: None,
-            annotations: Vec::new(),
-            crosshair: None,
-            title: "finchart · SYNTH".to_string(),
-        },
+        &ChartOptions::new(width, height)
+            .with_color(color)
+            .with_style(Style::OhlcBars)
+            .with_volume(true)
+            .with_title("finchart · SYNTH"),
     )
 }
 
@@ -64,9 +59,14 @@ struct BenchResult {
     size: usize,
     visible: usize,
     bytes: usize,
+    index_bytes: usize,
     gen: Duration,
     cull: Duration,
     render: Duration,
+    /// Rendering the whole series (zoomed all the way out), via the range index.
+    zoomed: Duration,
+    /// The same frame from a view without its series link: a linear scan.
+    zoomed_scan: Duration,
 }
 
 /// Benchmark one dataset `size`: generate (averaged over `gen_reps`), then cull
@@ -105,20 +105,9 @@ fn bench_one(size: usize, gen_reps: usize, hot_reps: usize) -> BenchResult {
     let view = cull(&series, &vp);
 
     // Render: time rasterizing the visible window to text.
-    let render_opts = ChartOptions {
-        width: RENDER_W,
-        height: RENDER_H,
-        color: ColorMode::Plain,
-        style: Style::OhlcBars,
-        show_volume: false,
-        show_delta: false,
-        depth: None,
-        heatmap: None,
-        trades: None,
-        annotations: Vec::new(),
-        crosshair: None,
-        title: String::new(),
-    };
+    let render_opts = ChartOptions::new(RENDER_W, RENDER_H)
+        .with_color(ColorMode::Plain)
+        .with_style(Style::OhlcBars);
     let mut render_total = Duration::ZERO;
     for _ in 0..hot_reps.max(1) {
         let t = Instant::now();
@@ -127,34 +116,144 @@ fn bench_one(size: usize, gen_reps: usize, hot_reps: usize) -> BenchResult {
         black_box(&out);
     }
 
+    // Zoomed all the way out: every candle visible, aggregated to the screen.
+    // Once through the range index, once as a plain scan (no series link).
+    let all = cull(&series, &Viewport::full(size));
+    let scan = CulledView {
+        source: None,
+        ..all
+    };
+    let time_render = |view: &CulledView| {
+        let mut total = Duration::ZERO;
+        for _ in 0..hot_reps.max(1) {
+            let t = Instant::now();
+            black_box(render_chart(view, &render_opts));
+            total += t.elapsed();
+        }
+        total / hot_reps.max(1) as u32
+    };
+    let zoomed = time_render(&all);
+    let zoomed_scan = time_render(&scan);
+
     BenchResult {
         size,
         visible: view.len(),
         bytes: series.column_bytes(),
+        index_bytes: series.index_bytes(),
         gen: gen_total / gen_reps.max(1) as u32,
         cull: cull_total / hot_reps.max(1) as u32,
         render: render_total / hot_reps.max(1) as u32,
+        zoomed,
+        zoomed_scan,
     }
 }
 
 fn print_bench_table() {
-    println!("benchmark — generate, cull {VISIBLE}, render {RENDER_W}x{RENDER_H} (averaged)\n");
+    println!("benchmark — generate, cull {VISIBLE}, render {RENDER_W}x{RENDER_H} (averaged)");
+    println!("  all(µs): every candle on screen (zoomed out), via the range index");
+    println!("  scan(µs): the same frame without the index\n");
     println!(
-        "{:>12}  {:>8}  {:>10}  {:>10}  {:>11}  {:>10}",
-        "dataset", "visible", "gen(ms)", "cull(µs)", "render(µs)", "mem"
+        "{:>12}  {:>8}  {:>10}  {:>10}  {:>11}  {:>10}  {:>11}  {:>10}  {:>10}",
+        "dataset",
+        "visible",
+        "gen(ms)",
+        "cull(µs)",
+        "render(µs)",
+        "all(µs)",
+        "scan(µs)",
+        "mem",
+        "index"
     );
     for &size in &[10_000usize, 100_000, 1_000_000] {
         let r = bench_one(size, 5, 200);
         println!(
-            "{:>12}  {:>8}  {:>10.3}  {:>10.3}  {:>11.3}  {:>8.2} MiB",
+            "{:>12}  {:>8}  {:>10.3}  {:>10.3}  {:>11.3}  {:>10.3}  {:>11.3}  {:>6.2} MiB  {:>6.1} KiB",
             fmt_count(r.size),
             r.visible,
             r.gen.as_secs_f64() * 1e3,
             r.cull.as_secs_f64() * 1e6,
             r.render.as_secs_f64() * 1e6,
+            r.zoomed.as_secs_f64() * 1e6,
+            r.zoomed_scan.as_secs_f64() * 1e6,
             r.bytes as f64 / (1024.0 * 1024.0),
+            r.index_bytes as f64 / 1024.0,
         );
     }
+}
+
+/// One replay seek measurement over a synthetic session.
+struct SeekResult {
+    events: usize,
+    /// Seeking from the end back to the middle through the timeline's checkpoints.
+    checkpoint: Duration,
+    /// The same seek done the old way: a fresh state folded from the start.
+    refold: Duration,
+    /// Events the checkpointed seek re-applied.
+    reapplied: usize,
+}
+
+/// Fold a synthetic `events`-long session to its end, then time seeking back to
+/// its middle: through checkpoints vs refolding from the start.
+fn bench_seek(events: usize) -> SeekResult {
+    let cfg = EventConfig {
+        live: LiveConfig {
+            seed: 3,
+            start_ts: 1_700_000_000,
+            start_price: 100.0,
+            interval_secs: 1,
+            ticks_per_candle: 8,
+            volatility: 0.002,
+            drift: 0.0,
+            volume_per_tick: 5.0,
+        },
+        depth: DepthConfig {
+            seed: 4,
+            tick_size: 0.01,
+            levels: 10,
+            base_size: 50.0,
+            size_jitter: 0.5,
+            recenter_band: 0.5,
+            updates_per_step: 6,
+        },
+        depth_every: 4,
+    };
+    let evs: Vec<MarketEvent> = synth_events(&cfg).take(events).collect();
+    let fresh = || ChartState::from_history(CandleSeries::new(), 1, 0.01, Some(160), 64);
+    let (last, mid) = (evs[evs.len() - 1].ts(), evs[evs.len() / 2].ts());
+
+    let mut tl = Timeline::new(fresh(), evs.clone());
+    tl.seek(last);
+    let t = Instant::now();
+    tl.seek(mid);
+    let checkpoint = t.elapsed();
+    let reapplied = tl.last_seek_applied();
+
+    let t = Instant::now();
+    let mut st = fresh();
+    for ev in evs.iter().take_while(|e| e.ts() <= mid) {
+        st.apply(ev);
+    }
+    let refold = t.elapsed();
+    black_box(&st);
+
+    SeekResult {
+        events,
+        checkpoint,
+        refold,
+        reapplied,
+    }
+}
+
+fn print_seek_row() {
+    let r = bench_seek(1_000_000);
+    println!(
+        "\nreplay seek — {} events, end → middle: {:.3} ms via checkpoints \
+         ({} events re-applied) vs {:.3} ms refolding from the start",
+        fmt_count(r.events),
+        r.checkpoint.as_secs_f64() * 1e3,
+        fmt_count(r.reapplied),
+        r.refold.as_secs_f64() * 1e3,
+    );
 }
 
 /// Format an integer with thousands separators (e.g. `1000000` -> `1,000,000`).
@@ -176,11 +275,28 @@ pub fn run() {
     println!("{}", demo_chart(120, 30, ColorMode::Ansi));
     println!();
     print_bench_table();
+    print_seek_row();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bench_measures_a_zoomed_out_frame_both_ways() {
+        let r = bench_one(5_000, 1, 2);
+        assert_eq!(r.visible, VISIBLE);
+        assert!(r.index_bytes > 0);
+        assert!(r.zoomed > Duration::ZERO && r.zoomed_scan > Duration::ZERO);
+    }
+
+    #[test]
+    fn seek_bench_rewinds_through_a_checkpoint() {
+        let r = bench_seek(20_000);
+        assert_eq!(r.events, 20_000);
+        assert!(r.reapplied <= finchart_market::DEFAULT_CHECKPOINT_SPACING);
+        assert!(r.checkpoint > Duration::ZERO && r.refold > Duration::ZERO);
+    }
 
     #[test]
     fn demo_chart_has_requested_height() {

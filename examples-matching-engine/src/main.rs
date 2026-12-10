@@ -1,5 +1,5 @@
 //! `examples-matching-engine`: an isolated adapter that connects to the external
-//! matching-engine gRPC API, translates messages into `market_core::MarketEvent`,
+//! matching-engine gRPC API, translates messages into `finchart_market::MarketEvent`,
 //! applies them through `ChartState`, and renders the terminal chart.
 //!
 //! All gRPC/async dependencies live in this crate only; the core crates stay
@@ -36,8 +36,8 @@ use crossterm::terminal::{
 };
 use crossterm::{execute, queue};
 
-use backend_terminal::ColorMode;
-use market_core::{CandleSeries, ChartState, MarketEvent};
+use finchart_market::{CandleSeries, ChartState, MarketEvent};
+use finchart_terminal::ColorMode;
 
 use feed::FeedConfig;
 use render::{RenderConfig, Stats};

@@ -17,9 +17,9 @@ crate-type = ["cdylib", "rlib"]
 dist = false
 
 [dependencies]
-market-core.workspace = true
-render-core.workspace = true
-backend-terminal.workspace = true
+finchart-market.workspace = true
+finchart-render.workspace = true
+finchart-terminal.workspace = true
 # WASM bindings — confined to this crate. The core crates
 # (market-core, render-core, backend-terminal) stay zero-dependency.
 wasm-bindgen = "0.2"

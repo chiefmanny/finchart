@@ -14,7 +14,9 @@ use crate::candle::{Candle, CandleSeries};
 /// `Sell` = seller-initiated — its size adds to sell volume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
+    /// The buyer was the aggressor (lifted the offer).
     Buy,
+    /// The seller was the aggressor (hit the bid).
     Sell,
 }
 
@@ -23,6 +25,7 @@ pub enum Side {
 pub struct Tick {
     /// Event time (epoch seconds).
     pub ts: i64,
+    /// Trade price.
     pub price: f64,
     /// Traded size; added to the forming candle's total volume, and to buy/sell
     /// volume according to [`side`](Tick::side).
@@ -34,7 +37,9 @@ pub struct Tick {
 /// Aggressive buy/sell volume for one candle. Per-candle delta is `buy - sell`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Flow {
+    /// Aggressive buy volume.
     pub buy_volume: f64,
+    /// Aggressive sell volume.
     pub sell_volume: f64,
 }
 
@@ -54,7 +59,11 @@ pub enum CandleUpdate {
     Updated,
     /// An interval boundary was crossed: the prior candle closed (returned here)
     /// and a new forming candle opened.
-    Rolled { closed: Candle },
+    /// An interval boundary was crossed: the prior candle closed (returned here) and a new one opened.
+    Rolled {
+        /// The candle that just closed.
+        closed: Candle,
+    },
 }
 
 /// Longest run of quiet intervals [`CandleBuilder`] fills with flat candles. A
@@ -62,6 +71,16 @@ pub enum CandleUpdate {
 /// resumes at the new interval, so one bad timestamp cannot allocate millions of
 /// candles.
 pub const MAX_GAP_FILL: i64 = 100_000;
+
+/// A [`CandleBuilder`] position: the series length, the last candle with its
+/// flow, and the clock.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BuilderMark {
+    len: usize,
+    last: Option<(Candle, f64, f64)>,
+    current_open_ts: i64,
+    forming: bool,
+}
 
 /// Folds ticks into a `CandleSeries`. The forming candle is the last element of
 /// the series, mutated in place via [`CandleSeries::update_last`].
@@ -106,6 +125,34 @@ impl CandleBuilder {
         }
     }
 
+    /// Where the builder is: enough to rewind it later with [`rewind`](Self::rewind).
+    pub(crate) fn mark(&self) -> BuilderMark {
+        let last = self.series.last().map(|c| {
+            let i = self.series.len() - 1;
+            (c, self.series.buy_volume()[i], self.series.sell_volume()[i])
+        });
+        BuilderMark {
+            len: self.series.len(),
+            last,
+            current_open_ts: self.current_open_ts,
+            forming: self.forming,
+        }
+    }
+
+    /// Rewind to `mark`, taken earlier from this builder. Valid because every
+    /// candle before the marked last one is final by the time it is marked: the
+    /// series is cut back to the marked length and the last candle (which may
+    /// have kept forming) put back as it was.
+    pub(crate) fn rewind(&mut self, mark: &BuilderMark) {
+        self.series.truncate(mark.len);
+        if let Some((c, buy, sell)) = mark.last {
+            self.series.update_last(c);
+            self.series.set_flow_last(buy, sell);
+        }
+        self.current_open_ts = mark.current_open_ts;
+        self.forming = mark.forming;
+    }
+
     /// The closed candles plus the forming candle (as the last element).
     pub fn series(&self) -> &CandleSeries {
         &self.series
@@ -133,15 +180,11 @@ impl CandleBuilder {
         })
     }
 
-    /// Cumulative volume delta (CVD): running sum of `buy - sell` over every
-    /// candle in the series (closed history + forming).
+    /// Cumulative volume delta (CVD): total buy minus total sell volume over every
+    /// candle in the series (closed history + forming). Read from the series'
+    /// range index, so it costs about `n / 4096` steps, not `n`.
     pub fn cumulative_delta(&self) -> f64 {
-        self.series
-            .buy_volume()
-            .iter()
-            .zip(self.series.sell_volume())
-            .map(|(b, s)| b - s)
-            .sum()
+        self.series.range_summary(0, self.series.len()).delta()
     }
 
     /// Ingest a tick, mutating the forming candle (or rolling to a new one). Quiet

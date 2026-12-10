@@ -12,9 +12,9 @@ publish = false
 dist = false
 
 [dependencies]
-market-core.workspace = true
-render-core.workspace = true
-backend-terminal.workspace = true
+finchart-market.workspace = true
+finchart-render.workspace = true
+finchart-terminal.workspace = true
 # gRPC/async transport + TUI — confined to this adapter binary. The core crates
 # (market-core, render-core, backend-terminal) stay zero-dependency.
 crossterm = "0.28"

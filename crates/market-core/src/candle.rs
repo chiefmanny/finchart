@@ -9,12 +9,20 @@
 pub struct Candle {
     /// Candle open time (epoch seconds in the MVP).
     pub ts: i64,
+    /// Opening price.
     pub open: f64,
+    /// Highest traded price.
     pub high: f64,
+    /// Lowest traded price.
     pub low: f64,
+    /// Closing (or latest, while forming) price.
     pub close: f64,
+    /// Traded volume.
     pub volume: f64,
 }
+
+pub use crate::summary::RangeSummary;
+use crate::summary::{Columns, SummaryIndex};
 
 /// Columnar OHLCV store: one packed array per field.
 ///
@@ -35,6 +43,9 @@ pub struct CandleSeries {
     volume: Vec<f64>,
     buy_volume: Vec<f64>,
     sell_volume: Vec<f64>,
+    /// Block summaries for [`range_summary`](Self::range_summary); derived from
+    /// the columns and kept in step by every mutation.
+    index: SummaryIndex,
 }
 
 impl CandleSeries {
@@ -54,6 +65,7 @@ impl CandleSeries {
             volume: Vec::with_capacity(n),
             buy_volume: Vec::with_capacity(n),
             sell_volume: Vec::with_capacity(n),
+            index: SummaryIndex::default(),
         }
     }
 
@@ -80,6 +92,7 @@ impl CandleSeries {
         self.volume.push(c.volume);
         self.buy_volume.push(0.0);
         self.sell_volume.push(0.0);
+        self.sync_index();
     }
 
     /// Accumulate aggressive `buy`/`sell` volume onto the most recent candle.
@@ -90,6 +103,30 @@ impl CandleSeries {
         };
         self.buy_volume[i] += buy;
         self.sell_volume[i] += sell;
+    }
+
+    /// Keep only the first `len` candles (no-op when `len >= self.len()`).
+    pub fn truncate(&mut self, len: usize) {
+        if len >= self.len() {
+            return;
+        }
+        self.ts.truncate(len);
+        self.open.truncate(len);
+        self.high.truncate(len);
+        self.low.truncate(len);
+        self.close.truncate(len);
+        self.volume.truncate(len);
+        self.buy_volume.truncate(len);
+        self.sell_volume.truncate(len);
+        self.sync_index();
+    }
+
+    /// Set (not accumulate) the most recent candle's buy/sell volume.
+    pub(crate) fn set_flow_last(&mut self, buy: f64, sell: f64) {
+        if let Some(i) = self.len().checked_sub(1) {
+            self.buy_volume[i] = buy;
+            self.sell_volume[i] = sell;
+        }
     }
 
     /// Borrow candle `i`, or `None` if out of bounds.
@@ -128,6 +165,44 @@ impl CandleSeries {
         self.volume[i] = c.volume;
     }
 
+    /// The extremes and volume totals of candles `start..end` (clamped to the
+    /// series; empty when `start >= end`), read from a block index: whole blocks
+    /// of 64 and 4,096 candles plus the ragged edges, so it costs about
+    /// `128 + (end − start) / 4096` steps rather than `end − start`. Lows and highs
+    /// are exact; sums can differ from a left-to-right sum in the last bits.
+    pub fn range_summary(&self, start: usize, end: usize) -> RangeSummary {
+        self.index.query(&self.columns(), start, end)
+    }
+
+    /// Bytes held by the range index behind [`range_summary`](Self::range_summary)
+    /// (about 1% of [`column_bytes`](Self::column_bytes)).
+    pub fn index_bytes(&self) -> usize {
+        self.index.bytes()
+    }
+
+    fn columns(&self) -> Columns<'_> {
+        Columns {
+            low: &self.low,
+            high: &self.high,
+            volume: &self.volume,
+            buy: &self.buy_volume,
+            sell: &self.sell_volume,
+        }
+    }
+
+    /// Seal (or unseal) index blocks after the series length changed. Changes to
+    /// the last candle need no index work: it is never in a sealed block.
+    fn sync_index(&mut self) {
+        let cols = Columns {
+            low: &self.low,
+            high: &self.high,
+            volume: &self.volume,
+            buy: &self.buy_volume,
+            sell: &self.sell_volume,
+        };
+        self.index.sync_len(&cols);
+    }
+
     /// Iterate candles in index order.
     pub fn iter(&self) -> impl Iterator<Item = Candle> + '_ {
         (0..self.len()).map(move |i| {
@@ -149,6 +224,7 @@ impl CandleSeries {
             volume,
             buy_volume,
             sell_volume,
+            index: _,
         } = self;
         size_of_val(ts.as_slice())
             + [open, high, low, close, volume, buy_volume, sell_volume]
@@ -161,18 +237,23 @@ impl CandleSeries {
     pub fn ts(&self) -> &[i64] {
         &self.ts
     }
+    /// Zero-copy borrow of the open column.
     pub fn open(&self) -> &[f64] {
         &self.open
     }
+    /// Zero-copy borrow of the high column.
     pub fn high(&self) -> &[f64] {
         &self.high
     }
+    /// Zero-copy borrow of the low column.
     pub fn low(&self) -> &[f64] {
         &self.low
     }
+    /// Zero-copy borrow of the close column.
     pub fn close(&self) -> &[f64] {
         &self.close
     }
+    /// Zero-copy borrow of the volume column.
     pub fn volume(&self) -> &[f64] {
         &self.volume
     }
@@ -185,6 +266,10 @@ impl CandleSeries {
         &self.sell_volume
     }
 }
+
+#[cfg(test)]
+#[path = "summary_tests.rs"]
+mod summary_tests;
 
 #[cfg(test)]
 mod tests {
